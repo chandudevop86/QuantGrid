@@ -36,15 +36,16 @@ def test_real_postgres_reservation_migration():
         conn.execute(sa.text("""INSERT INTO option_live_pg_reservations
           (broker_account_id, actor_id, idem_key, premium_rupees, state)
           VALUES ('ci-only','actor','key',5000,'reserved')"""))
-        with conn.begin_nested():
-            # A duplicate idempotency key must fail at the database level.
-            with pytest.raises(sa.exc.IntegrityError):
+        # A duplicate idempotency key must fail at the database level.
+        with pytest.raises(sa.exc.IntegrityError):
+            with conn.begin_nested():
                 conn.execute(sa.text("""INSERT INTO option_live_pg_reservations
                   (broker_account_id, actor_id, idem_key, premium_rupees, state)
                   VALUES ('ci-only','actor','key',100,'reserved')"""))
-        with conn.begin_nested():
-            with pytest.raises(sa.exc.IntegrityError):
+        with pytest.raises(sa.exc.IntegrityError):
+            with conn.begin_nested():
                 conn.execute(sa.text("""INSERT INTO option_live_pg_reservations
                   (broker_account_id, actor_id, idem_key, premium_rupees, state)
                   VALUES ('ci-only','actor','bad',-1,'reserved')"""))
+        assert conn.execute(sa.text("SELECT count(*) FROM option_live_pg_reservations")).scalar_one() == 1
     engine.dispose()

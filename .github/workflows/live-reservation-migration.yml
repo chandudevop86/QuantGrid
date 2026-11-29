@@ -5,6 +5,7 @@ on:
     paths:
       - "alembic/versions/0009_option_live_reservations.py"
       - "services/tests/test_live_reservation_alembic_migration.py"
+      - "services/tests/test_live_reservation_postgres_integration.py"
       - ".github/workflows/live-reservation-migration.yml"
   workflow_dispatch:
 
