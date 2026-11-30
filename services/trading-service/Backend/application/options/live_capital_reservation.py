@@ -167,6 +167,10 @@ def release_rejected_live_reservation(db_path, *, actor_id, key, sdk_client,
                 (actor_id, key)).fetchone()
             if not row or row[1] not in ("submitted", "unknown"):
                 raise ReservationRejected("reservation state not releasable")
+            if not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='option_live_order_bindings'"
+            ).fetchone():
+                raise ReservationRejected("missing broker binding")
             bound = db.execute(
                 "SELECT broker_account_id,broker_order_id,security_id FROM option_live_order_bindings WHERE reservation_id=?",
                 (row[0],)).fetchone()
