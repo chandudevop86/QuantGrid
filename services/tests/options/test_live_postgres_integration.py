@@ -320,3 +320,37 @@ def test_concurrent_same_key_reserves_once(pg):
         results = list(pool.map(reserve, range(10)))
     assert len({result["reservation_id"] for result in results}) == 1
     assert sum(not result["replayed"] for result in results) == 1
+
+
+def test_reconciliation_outage_retains_exposure_across_restart(pg):
+    """Simulated read-only broker outage must never free reserved exposure."""
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader",
+                key="outage-restart-request-0001")
+    reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    bind_postgres_broker_order(
+        engine, **args, broker_order_id="fake-outage-order", security_id="12345")
+    transition_postgres_reservation(
+        engine, **args, expected_state="reserved", next_state="unknown")
+
+    class OfflineBroker:
+        def get_fund_limits(self):
+            raise TimeoutError("simulated offline broker")
+
+    from Backend.application.options.dhan_account_identity import DhanIdentityUnavailable
+    with pytest.raises(DhanIdentityUnavailable):
+        release_postgres_rejected_order(
+            engine, **args, broker_order_id="fake-outage-order",
+            security_id="12345", sdk_client=OfflineBroker(),
+            configured_client_id=account)
+    restarted = create_engine(os.environ["QUANTGRID_TEST_POSTGRES_URL"])
+    try:
+        replay = reserve_postgres_premium(restarted, **args, premium_rupees=5000)
+        assert replay["state"] == "unknown"
+        assert replay["replayed"] is True
+        with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
+            reserve_postgres_premium(
+                restarted, broker_account_id=account, actor_id="other",
+                key="outage-second-request-0002", premium_rupees=1)
+    finally:
+        restarted.dispose()
