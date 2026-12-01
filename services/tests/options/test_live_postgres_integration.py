@@ -320,3 +320,67 @@ def test_concurrent_same_key_reserves_once(pg):
         results = list(pool.map(reserve, range(10)))
     assert len({result["reservation_id"] for result in results}) == 1
     assert sum(not result["replayed"] for result in results) == 1
+
+
+def test_simulated_broker_identity_outage_retains_full_exposure(pg):
+    """A failed identity probe cannot free capital, even after reconnecting."""
+    from Backend.application.options.dhan_account_identity import DhanIdentityUnavailable
+
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader",
+                key="simulated-outage-request-0001")
+    reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    bind_postgres_broker_order(
+        engine, **args, broker_order_id="simulated-order", security_id="12345")
+    transition_postgres_reservation(
+        engine, **args, expected_state="reserved", next_state="unknown")
+
+    class OfflineBroker:
+        def get_fund_limits(self):
+            return {"status": "failure", "data": {}}
+
+        def get_order_list(self):
+            pytest.fail("Must not reconcile without authenticated identity")
+
+    with pytest.raises(DhanIdentityUnavailable):
+        release_postgres_rejected_order(
+            engine, **args, broker_order_id="simulated-order",
+            security_id="12345", sdk_client=OfflineBroker(),
+            configured_client_id=account)
+
+    restarted = create_engine(os.environ["QUANTGRID_TEST_POSTGRES_URL"])
+    try:
+        replay = reserve_postgres_premium(restarted, **args, premium_rupees=5000)
+        assert replay["state"] == "unknown"
+        assert replay["replayed"] is True
+        with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
+            reserve_postgres_premium(
+                restarted, broker_account_id=account, actor_id="other",
+                key="simulated-outage-other-0002", premium_rupees=1)
+    finally:
+        restarted.dispose()
+
+
+def test_concurrent_unknown_transition_has_single_winner(pg):
+    """Concurrent simulated workers cannot both claim the same state transition."""
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader",
+                key="simulated-transition-race-0001")
+    reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    bind_postgres_broker_order(
+        engine, **args, broker_order_id="simulated-race-order", security_id="12345")
+
+    def transition(_):
+        try:
+            transition_postgres_reservation(
+                engine, **args, expected_state="reserved", next_state="unknown")
+            return True
+        except PostgresReservationRejected as exc:
+            assert "state mismatch" in str(exc)
+            return False
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(transition, range(10)))
+    assert sum(results) == 1
+    assert reserve_postgres_premium(
+        engine, **args, premium_rupees=5000)["state"] == "unknown"
