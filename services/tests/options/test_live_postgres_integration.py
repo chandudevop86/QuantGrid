@@ -286,3 +286,37 @@ def test_timeout_broker_missing_order_does_not_release_exposure(pg):
         reserve_postgres_premium(
             engine, broker_account_id=account, actor_id="trader",
             key="new-order-after-missing-0001", premium_rupees=200)
+
+
+def test_unbound_reservation_survives_restart_and_retains_cap(pg):
+    """Missing broker identity must not permit release or a second reservation."""
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader",
+                key="unbound-restart-request-0001")
+    first = reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    restarted = create_engine(os.environ["QUANTGRID_TEST_POSTGRES_URL"])
+    try:
+        replay = reserve_postgres_premium(restarted, **args, premium_rupees=5000)
+        assert replay["replayed"] is True
+        assert replay["reservation_id"] == first["reservation_id"]
+        with pytest.raises(PostgresReservationRejected, match="binding required"):
+            transition_postgres_reservation(
+                restarted, **args, expected_state="reserved", next_state="unknown")
+        with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
+            reserve_postgres_premium(
+                restarted, broker_account_id=account, actor_id="other",
+                key="unbound-second-request-0002", premium_rupees=1)
+    finally:
+        restarted.dispose()
+
+
+def test_concurrent_same_key_reserves_once(pg):
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader",
+                key="concurrent-replay-request-0001")
+    def reserve(_):
+        return reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(reserve, range(10)))
+    assert len({result["reservation_id"] for result in results}) == 1
+    assert sum(not result["replayed"] for result in results) == 1
