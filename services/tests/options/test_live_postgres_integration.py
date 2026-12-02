@@ -52,11 +52,19 @@ def pg():
                 UNIQUE (broker_account_id, broker_order_id)
             )
         """))
+    with engine.begin() as conn:
+        conn.execute(text("""CREATE TABLE IF NOT EXISTS option_live_submission_intents (
+    reservation_id BIGINT PRIMARY KEY REFERENCES option_live_pg_reservations(id),
+    submission_id UUID NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+)"""))
     account = "integration-" + uuid4().hex
     with engine.begin() as conn:
         conn.execute(text("INSERT INTO option_live_account_locks VALUES (:account)"), {"account": account})
     yield engine, account
     with engine.begin() as conn:
+        conn.execute(text("""DELETE FROM option_live_submission_intents WHERE reservation_id IN
+            (SELECT id FROM option_live_pg_reservations WHERE broker_account_id=:account)"""), {"account": account})
         conn.execute(text("DELETE FROM option_live_pg_order_bindings WHERE broker_account_id=:account"),
                      {"account": account})
         conn.execute(text("DELETE FROM option_live_pg_reservations WHERE broker_account_id=:account"),
@@ -352,5 +360,61 @@ def test_reconciliation_outage_retains_exposure_across_restart(pg):
             reserve_postgres_premium(
                 restarted, broker_account_id=account, actor_id="other",
                 key="outage-second-request-0002", premium_rupees=1)
+    finally:
+        restarted.dispose()
+
+
+def test_submission_intent_single_concurrent_claim(pg):
+    from Backend.application.options.live_submission_intent import claim_submission_intent
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader", key="durable-claim-concurrent-0001")
+    reserve_postgres_premium(engine, **args, premium_rupees=5000)
+
+    def attempt(_):
+        try:
+            return claim_submission_intent(engine, **args)
+        except PostgresReservationRejected:
+            return None
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(attempt, range(10)))
+    assert sum(result is not None for result in results) == 1
+    with engine.connect() as conn:
+        assert conn.execute(text("""
+            SELECT count(*) FROM option_live_submission_intents i
+            JOIN option_live_pg_reservations r ON r.id=i.reservation_id
+            WHERE r.broker_account_id=:account
+        """), {"account": account}).scalar_one() == 1
+
+
+@pytest.mark.parametrize("scenario", ["crash_before_call", "timeout_after_acceptance"])
+def test_submission_intent_survives_simulated_restart(pg, scenario):
+    from Backend.application.options.live_submission_intent import claim_submission_intent
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader", key="durable-claim-restart-0001")
+    reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    claim = claim_submission_intent(engine, **args)
+    simulated_calls = []
+    if scenario == "timeout_after_acceptance":
+        def fake_broker():
+            simulated_calls.append(claim["submission_id"])
+            raise TimeoutError("simulated accepted order with lost response")
+        with pytest.raises(TimeoutError):
+            fake_broker()
+    restarted = create_engine(os.environ["QUANTGRID_TEST_POSTGRES_URL"])
+    try:
+        with pytest.raises(PostgresReservationRejected, match="claim unavailable"):
+            claim_submission_intent(restarted, **args)
+        replay = reserve_postgres_premium(restarted, **args, premium_rupees=5000)
+        assert replay["state"] == "unknown"
+        assert replay["replayed"] is True
+        with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
+            reserve_postgres_premium(restarted, broker_account_id=account,
+                actor_id="other", key="durable-claim-second-0002", premium_rupees=1)
+        with restarted.connect() as conn:
+            assert str(conn.execute(text("""
+                SELECT submission_id FROM option_live_submission_intents WHERE reservation_id=:id
+            """), {"id": claim["reservation_id"]}).scalar_one()) == claim["submission_id"]
+        assert len(simulated_calls) == int(scenario == "timeout_after_acceptance")
     finally:
         restarted.dispose()
