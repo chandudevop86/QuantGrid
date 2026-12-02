@@ -354,3 +354,48 @@ def test_reconciliation_outage_retains_exposure_across_restart(pg):
                 key="outage-second-request-0002", premium_rupees=1)
     finally:
         restarted.dispose()
+
+
+@pytest.mark.parametrize("scenario", ["partial_fill", "duplicate_order", "invalid_quantity"])
+def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario):
+    from Backend.application.options.dhan_reconciliation_reader import (
+        BrokerReconciliationUnavailable,
+    )
+
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader",
+                key=uuid4().hex)
+    reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    bind_postgres_broker_order(
+        engine, **args, broker_order_id="fake-order", security_id="12345")
+    transition_postgres_reservation(
+        engine, **args, expected_state="reserved", next_state="unknown")
+
+    class FakeBroker:
+        def get_fund_limits(self):
+            return {"status": "success", "data": {"dhanClientId": account}}
+
+        def get_order_list(self):
+            order = {"orderId": "fake-order", "securityId": "12345",
+                     "orderStatus": "CANCELLED", "filledQty": 1}
+            if scenario == "invalid_quantity":
+                order["filledQty"] = "0"
+            rows = [order, dict(order)] if scenario == "duplicate_order" else [order]
+            return {"status": "success", "data": rows}
+
+        def get_positions(self):
+            return {"status": "success", "data": []}
+
+    error = (PostgresReservationRejected if scenario == "partial_fill"
+             else BrokerReconciliationUnavailable)
+    with pytest.raises(error):
+        release_postgres_rejected_order(
+            engine, **args, broker_order_id="fake-order", security_id="12345",
+            sdk_client=FakeBroker(), configured_client_id=account)
+    replay = reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    assert replay["state"] == "unknown"
+    assert replay["replayed"] is True
+    with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
+        reserve_postgres_premium(
+            engine, broker_account_id=account, actor_id="other",
+            key=uuid4().hex, premium_rupees=1)
