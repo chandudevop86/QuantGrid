@@ -31,7 +31,8 @@ def test_access_and_rate(monkeypatch):
 
 
 def test_subprocess_failure():
-    with patch.object(api.subprocess, "run", side_effect=RuntimeError("private")):
+    from contextlib import nullcontext
+    with patch.object(api, "inference_lease", return_value=nullcontext()), patch.object(api.subprocess, "run", side_effect=RuntimeError("private")):
         with pytest.raises(HTTPException) as error:
             api.chat(api.Question(question="market"), None)
         assert error.value.status_code == 503
@@ -53,8 +54,33 @@ def test_http_authentication(monkeypatch):
 
 def test_invalid_subprocess_response():
     import json
-    with patch.object(api.subprocess, "run", return_value=SimpleNamespace(
+    from contextlib import nullcontext
+    with patch.object(api, "inference_lease", return_value=nullcontext()), patch.object(api.subprocess, "run", return_value=SimpleNamespace(
         returncode=0, stdout=json.dumps({"answer":"ok","order_authorized":False,"unexpected":"private"}))):
         with pytest.raises(HTTPException) as error:
             api.chat(api.Question(question="market"), None)
+        assert error.value.status_code == 503
+
+
+def test_distributed_lease_busy_and_release(monkeypatch):
+    monkeypatch.setenv("QUANTGRID_AI_RATE_REDIS_URL", "redis://localhost:6379/15")
+    with patch("redis.Redis.from_url") as factory:
+        client = factory.return_value
+        client.set.side_effect = [True, None]
+        with api.inference_lease():
+            with pytest.raises(HTTPException) as error:
+                with api.inference_lease():
+                    pytest.fail("duplicate inference")
+            assert error.value.status_code == 429
+            client.eval.assert_not_called()
+        client.eval.assert_called_once()
+        assert client.set.call_args_list[0].kwargs == {"nx": True, "ex": 120}
+
+
+def test_distributed_lease_unavailable(monkeypatch):
+    monkeypatch.setenv("QUANTGRID_AI_RATE_REDIS_URL", "redis://localhost:6379/15")
+    with patch("redis.Redis.from_url", side_effect=OSError("private")):
+        with pytest.raises(HTTPException) as error:
+            with api.inference_lease():
+                pytest.fail("inference without guard")
         assert error.value.status_code == 503

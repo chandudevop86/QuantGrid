@@ -3,6 +3,8 @@ import os
 import json
 import stat
 from threading import BoundedSemaphore
+from contextlib import contextmanager
+from uuid import uuid4
 import subprocess
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
@@ -41,6 +43,33 @@ def authorize(user=Depends(current_user)):
     if count > 5:
         raise HTTPException(429, "Research rate limit exceeded")
     return user
+
+
+@contextmanager
+def inference_lease():
+    """Cross-process best-effort lease; fail closed on Redis acquisition failure."""
+    import redis
+    token = uuid4().hex
+    key = "quantgrid:ai:inference:v1"
+    try:
+        client = redis.Redis.from_url(os.environ["QUANTGRID_AI_RATE_REDIS_URL"],
+                                      socket_timeout=2, socket_connect_timeout=2)
+        acquired = client.set(key, token, nx=True, ex=120)
+    except Exception:
+        raise HTTPException(503, "Research concurrency guard unavailable") from None
+    try:
+        if acquired is not True:
+            raise HTTPException(429, "Research busy")
+        try:
+            yield
+        finally:
+            try:
+                client.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end", 1, key, token)
+            except Exception:
+                # Retain the lease until expiry if release cannot be confirmed.
+                pass
+    finally:
+        client.close()
 
 
 class Citation(BaseModel):
@@ -104,7 +133,8 @@ def chat(payload: Question, _user=Depends(authorize)):
         raise HTTPException(429, "Research busy")
     try:
         script = Path(__file__).resolve().parents[4] / "ai-agent-service" / "research_cli.py"
-        result = subprocess.run(
+        with inference_lease():
+            result = subprocess.run(
             ["/root/venv/bin/python", str(script)],
             input=payload.model_dump_json(), text=True, capture_output=True,
             timeout=65, check=False,
@@ -116,6 +146,8 @@ def chat(payload: Question, _user=Depends(authorize)):
         if data.get("order_authorized") is not False or not isinstance(data.get("answer"), str):
             raise ValueError("invalid research response")
         return ResearchResponse.model_validate(data).model_dump()
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(503,"Local research unavailable") from None
     finally:
