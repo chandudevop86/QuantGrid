@@ -3,7 +3,8 @@ import os
 import json
 import time
 from threading import Lock, BoundedSemaphore
-from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
+import subprocess
+from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ConfigDict
 from typing import Literal
@@ -38,11 +39,6 @@ def authorize(user=Depends(current_user)):
     return user
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 @router.post("/chat")
 def chat(payload: Question, _user=Depends(authorize)):
     if not payload.question.strip():
@@ -50,22 +46,19 @@ def chat(payload: Question, _user=Depends(authorize)):
     if not _slot.acquire(blocking=False):
         raise HTTPException(429, "Research busy")
     try:
-        request = Request("http://127.0.0.1:11434/api/generate",
-            data=json.dumps({"model":"llama3","stream":False,"format":"json",
-                "system":"Research only. Never recommend or execute trades. No market data or documents are supplied. Do not invent prices or citations. Return JSON with answer string.",
-                "prompt": ("Answer in Telugu: " if payload.language=="te" else "Answer in English: ") + payload.question,
-                "options":{"num_predict":512}}).encode(),
-            headers={"Content-Type":"application/json"})
-        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=20) as response:
-            raw = response.read(65537)
-        if len(raw)>65536:
-            raise ValueError("oversized response")
-        outer = json.loads(raw)
-        answer = json.loads(outer["response"])["answer"]
-        if outer.get("done") is not True or not isinstance(answer,str) or not answer.strip() or len(answer)>8000:
-            raise ValueError("invalid response")
-        return {"answer":answer,"sources":[],"market":None,"monitoring":None,
-                "order_authorized":False,"limitations":["No market or knowledge evidence connected"]}
+        script = Path(__file__).resolve().parents[4] / "ai-agent-service" / "research_cli.py"
+        result = subprocess.run(
+            ["/root/venv/bin/python", str(script)],
+            input=payload.model_dump_json(), text=True, capture_output=True,
+            timeout=35, check=False,
+            env={k: os.environ[k] for k in ("QUANTGRID_AI_READ_DATABASE_URL", "QUANTGRID_OLLAMA_MODEL") if k in os.environ},
+        )
+        if result.returncode or len(result.stdout) > 65536:
+            raise ValueError("invalid research response")
+        data = json.loads(result.stdout)
+        if data.get("order_authorized") is not False or not isinstance(data.get("answer"), str):
+            raise ValueError("invalid research response")
+        return data
     except Exception:
         raise HTTPException(503,"Local research unavailable") from None
     finally:
