@@ -58,11 +58,21 @@ def pg():
     submission_id UUID NOT NULL UNIQUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 )"""))
+    with engine.begin() as conn:
+        conn.execute(text("""CREATE TABLE IF NOT EXISTS option_live_order_fingerprints (
+            reservation_id BIGINT PRIMARY KEY REFERENCES option_live_submission_intents(reservation_id),
+            correlation_id VARCHAR(30) NOT NULL UNIQUE,
+            security_id TEXT NOT NULL,
+            quantity INTEGER NOT NULL CHECK(quantity > 0),
+            limit_price NUMERIC(14,2) NOT NULL CHECK(limit_price > 0)
+        )"""))
     account = "integration-" + uuid4().hex
     with engine.begin() as conn:
         conn.execute(text("INSERT INTO option_live_account_locks VALUES (:account)"), {"account": account})
     yield engine, account
     with engine.begin() as conn:
+        conn.execute(text("""DELETE FROM option_live_order_fingerprints WHERE reservation_id IN
+            (SELECT id FROM option_live_pg_reservations WHERE broker_account_id=:account)"""), {"account": account})
         conn.execute(text("""DELETE FROM option_live_submission_intents WHERE reservation_id IN
             (SELECT id FROM option_live_pg_reservations WHERE broker_account_id=:account)"""), {"account": account})
         conn.execute(text("DELETE FROM option_live_pg_order_bindings WHERE broker_account_id=:account"),
@@ -463,3 +473,68 @@ def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario):
         reserve_postgres_premium(
             engine, broker_account_id=account, actor_id="other",
             key=uuid4().hex, premium_rupees=1)
+
+
+@pytest.mark.parametrize("accepted", [False, True])
+def test_verified_recovery_restart_and_concurrency(pg, accepted):
+    from Backend.application.options.live_verified_recovery import claim_verified, reconcile_verified
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader", key=uuid4().hex)
+    reserve_postgres_premium(engine, **args, premium_rupees=4998.5)
+    claim_args = dict(args, security_id="12345", quantity=65, limit_price=76.9)
+    def claim(_):
+        try:
+            return claim_verified(engine, **claim_args)
+        except PostgresReservationRejected:
+            return None
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        claims = [x for x in pool.map(claim, range(10)) if x is not None]
+    assert len(claims) == 1
+
+    class SimulatedBroker:
+        def __init__(self):
+            self.orders = []
+            self.calls = 0
+
+        def simulate_acceptance(self):
+            self.calls += 1
+            self.orders.append(dict(dhanClientId=account, correlationId=claims[0],
+                securityId="12345", quantity=65, price=76.9, transactionType="BUY",
+                exchangeSegment="NSE_FNO", productType="INTRADAY", orderType="LIMIT",
+                orderId="simulated-order", orderStatus="PENDING"))
+            raise TimeoutError("response lost")
+
+        def get_fund_limits(self):
+            return {"status":"success","data":{"dhanClientId":account}}
+
+        def get_order_list(self):
+            return {"status":"success","data":list(self.orders)}
+
+    broker = SimulatedBroker()
+    if accepted:
+        with pytest.raises(TimeoutError):
+            broker.simulate_acceptance()
+    restarted = create_engine(os.environ["QUANTGRID_TEST_POSTGRES_URL"])
+    try:
+        with pytest.raises(PostgresReservationRejected):
+            claim_verified(restarted, **claim_args)
+        recovery_args = dict(args, sdk_client=broker, configured_client_id=account)
+        if accepted:
+            original = broker.orders[0]
+            for rows in ([dict(original, quantity=130)], [original, original], []):
+                broker.orders = rows
+                with pytest.raises(PostgresReservationRejected):
+                    reconcile_verified(restarted, **recovery_args)
+            broker.orders = [original]
+            with ThreadPoolExecutor(max_workers=5) as pool:
+                results = list(pool.map(lambda _: reconcile_verified(restarted, **recovery_args), range(5)))
+            assert sum(not result["replayed"] for result in results) == 1
+        else:
+            with pytest.raises(PostgresReservationRejected):
+                reconcile_verified(restarted, **recovery_args)
+        assert reserve_postgres_premium(restarted, **args, premium_rupees=4998.5)["state"] == ("submitted" if accepted else "unknown")
+        with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
+            reserve_postgres_premium(restarted, broker_account_id=account, actor_id="other", key=uuid4().hex, premium_rupees=2)
+        assert broker.calls == int(accepted)
+    finally:
+        restarted.dispose()
