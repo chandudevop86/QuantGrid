@@ -67,6 +67,7 @@ def test_distributed_lease_busy_and_release(monkeypatch):
     with patch("redis.Redis.from_url") as factory:
         client = factory.return_value
         client.set.side_effect = [True, None]
+        client.get.side_effect = lambda key: client.set.call_args_list[0].args[1].encode()
         with api.inference_lease():
             with pytest.raises(HTTPException) as error:
                 with api.inference_lease():
@@ -84,3 +85,16 @@ def test_distributed_lease_unavailable(monkeypatch):
             with api.inference_lease():
                 pytest.fail("inference without guard")
         assert error.value.status_code == 503
+
+
+def test_distributed_lease_lost_owner(monkeypatch):
+    monkeypatch.setenv("QUANTGRID_AI_RATE_REDIS_URL", "redis://localhost:6379/15")
+    with patch("redis.Redis.from_url") as factory:
+        client = factory.return_value
+        client.set.return_value = True
+        client.get.return_value = None
+        with pytest.raises(HTTPException) as error:
+            with api.inference_lease():
+                pass
+        assert error.value.status_code == 503
+        client.eval.assert_called_once()
