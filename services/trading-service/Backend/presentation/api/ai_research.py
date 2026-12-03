@@ -1,8 +1,8 @@
 """Opt-in admin-only research API; no execution or broker imports."""
 import os
 import json
-import time
-from threading import Lock, BoundedSemaphore
+import stat
+from threading import BoundedSemaphore
 import subprocess
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
@@ -12,9 +12,8 @@ from datetime import datetime, timezone
 from Backend.presentation.api.auth import current_user
 
 router = APIRouter(prefix="/ai/research", tags=["AI research"])
-_lock = Lock()
 _slot = BoundedSemaphore(1)
-_attempts = {}
+
 
 
 class Question(BaseModel):
@@ -28,15 +27,19 @@ def authorize(user=Depends(current_user)):
         raise HTTPException(403, "Research access restricted")
     if os.getenv("QUANTGRID_AI_RESEARCH_ENABLED") != "true":
         raise HTTPException(503, "Research disabled")
-    with _lock:
-        now = time.monotonic()
-        for key in list(_attempts):
-            if now - _attempts[key][-1] >= 60:
-                del _attempts[key]
-        attempts = [t for t in _attempts.get(user.id, []) if now-t < 60]
-        if len(attempts) >= 5 or (user.id not in _attempts and len(_attempts) >= 1024):
-            raise HTTPException(429, "Research rate limit exceeded")
-        _attempts[user.id] = attempts + [now]
+    try:
+        import redis
+        url = os.environ["QUANTGRID_AI_RATE_REDIS_URL"]
+        with redis.Redis.from_url(url, socket_timeout=2, socket_connect_timeout=2) as client:
+            count = client.eval(
+                "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end; return n",
+                1, f"quantgrid:ai:rate:v1:{int(user.id)}")
+        if type(count) is not int or count < 1:
+            raise ValueError("invalid rate response")
+    except Exception:
+        raise HTTPException(503, "Research rate limiter unavailable") from None
+    if count > 5:
+        raise HTTPException(429, "Research rate limit exceeded")
     return user
 
 
@@ -75,7 +78,11 @@ class ResearchResponse(BaseModel):
 def monitoring(_user=Depends(authorize)):
     # Only a fixed, sanitized snapshot; never read journal or notification state.
     try:
-        with Path("/var/lib/quantgrid/ai-dashboard-status.json").open("rb") as stream:
+        fd = os.open("/var/lib/quantgrid/ai-dashboard-status.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o037:
+                raise ValueError("unsafe status permissions")
             raw = stream.read(4097)
         if len(raw)>4096:
             raise ValueError("oversized status")
