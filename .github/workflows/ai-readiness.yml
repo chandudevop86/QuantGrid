@@ -18,10 +18,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install 'redis>=5,<7'
+      - run: pip install 'redis>=5,<7' 'fastapi>=0.115,<1'
       - working-directory: services/ai-agent-service
         run: python -m unittest discover -s tests -p test_readiness_cli.py
       - working-directory: services/ai-agent-service
         env:
           QUANTGRID_AI_RATE_REDIS_URL: redis://127.0.0.1:6379/0
         run: python -c 'from readiness_cli import redis_ready; assert redis_ready()'
+      - working-directory: services/ai-agent-service
+        env:
+          QUANTGRID_AI_ISOLATED_REDIS_TEST: "true"
+        run: python -m unittest discover -s tests -p test_redis_lease_integration.py
