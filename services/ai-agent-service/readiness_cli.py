@@ -1,7 +1,10 @@
-"""Read-only preflight. Never enable research or submit orders."""
+"""Preflight with an expiring synthetic Redis key; no trading or database writes."""
 import json
 import os
 import re
+import stat
+from datetime import datetime, timezone
+from uuid import uuid4
 import urllib.request
 from urllib.parse import urlsplit
 
@@ -28,7 +31,35 @@ def redis_ready():
     if urlsplit(url).scheme not in ("redis", "rediss"):
         return False
     with redis.Redis.from_url(url, socket_timeout=2, socket_connect_timeout=2) as client:
-        return client.ping() is True
+        if client.ping() is not True:
+            return False
+        key = "quantgrid:ai:rate:v1:preflight:" + uuid4().hex
+        script = "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end; return n"
+        first = client.eval(script, 1, key)
+        second = client.eval(script, 1, key)
+        return first == 1 and second == 2 and 0 < client.ttl(key) <= 60
+
+
+def inference_ready():
+    from models.gateway import Gateway
+    from rag.local_vectors import embed, vector_literal
+    answer = Gateway().analyze("Return a short JSON research-only greeting.", allow_cloud=False)
+    vector_literal(json.loads(embed("QuantGrid synthetic readiness probe")))
+    return answer.provider == "ollama" and bool(answer.answer.strip())
+
+
+def watchdog_ready(path="/var/lib/quantgrid/ai-dashboard-status.json"):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o037:
+            return False
+        raw = stream.read(4097)
+    if len(raw) > 4096:
+        return False
+    data = json.loads(raw)
+    age = (datetime.now(timezone.utc) - datetime.fromisoformat(data["timestamp_utc"])).total_seconds()
+    return 0 <= age <= 180 and data["healthy"] is True
 
 
 def database_ready(variable, tables):
@@ -54,7 +85,9 @@ def run_checks():
     checks = {
         "research_disabled": lambda: os.getenv("QUANTGRID_AI_RESEARCH_ENABLED") != "true",
         "local_models": models_ready,
-        "redis_connectivity": redis_ready,
+        "redis_scripting": redis_ready,
+        "local_inference": inference_ready,
+        "watchdog_freshness": watchdog_ready,
         "market_read_grants": lambda: database_ready("QUANTGRID_AI_READ_DATABASE_URL", (
             "public.market_candles","public.signal_evaluation_events","public.paper_trades")),
         "vector_read_grants": lambda: database_ready("QUANTGRID_AI_VECTOR_READ_DATABASE_URL", (
