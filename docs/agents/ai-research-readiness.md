@@ -3,10 +3,25 @@
 Keep QUANTGRID_AI_RESEARCH_ENABLED unset until verified. Admin only.
 Configure dedicated SELECT-only market and vector DSNs. Pre-index approved documents using a separate writer. Install local generation and nomic-embed-text models.
 
-Run the read-only preflight using the configured service environment:
+Run the preflight using the configured service environment:
 ```sh
 /root/venv/bin/python services/ai-agent-service/readiness_cli.py
 ```
-It checks model presence, Redis PING, and direct effective table privileges and role flags. It emits booleans only and exits nonzero on failure. Passing does not authorize deployment: verify actual inference, vector retrieval, Redis scripting permissions, database role memberships and indirect write privileges, watchdog file access/freshness, and English/Telugu browser flows separately.
+It checks model presence, actual local generation and embedding, Redis PING and Lua counter/TTL behavior, watchdog freshness and permissions, and direct effective table privileges and role flags. The Redis probe writes a unique synthetic key that expires within 60 seconds; no database writes or broker calls occur. It emits booleans only and exits nonzero on failure. Passing does not authorize deployment: verify actual inference, vector retrieval, Redis scripting permissions, database role memberships and indirect write privileges, watchdog file access/freshness, and English/Telugu browser flows separately.
 
 Redis rate limiting is distributed, but inference concurrency remains per process. Use a single backend process until distributed inference concurrency is verified. Watchdog writes a mode-0600 sanitized status file; backend must have authorized read access. Never loosen directory permissions broadly. Confirm all CI checks and browser tests. No live trading activation or broker orders. Rollback: unset research enable flag and restart backend using approved deployment procedure.
+
+
+## Deployment acceptance checklist
+
+1. Record the exact approved commit and confirm all six PR workflows passed for that commit. Do not deploy a draft or an unverified head.
+2. Confirm a tested rollback target and database backup restoration in staging. Keep research disabled and retain the existing paper-only trading configuration.
+3. Provision local Ollama and separate least-privilege Redis and database credentials outside Git. Never print DSNs or tokens. Confirm approved document indexing separately.
+4. Run readiness under the actual backend service identity and environment, not an elevated shell that could hide permission failures. The watchdog snapshot must be root-owned, a regular file, not a symlink, and no more than 180 seconds old. If the service cannot read it, stop and arrange narrowly scoped access; do not make the state directory public.
+5. Verify the preflight returns preflight_passed=true and order_authorized=false. A passing preflight is necessary but not sufficient.
+6. In staging, verify admin English/Telugu research, evidence citations, market freshness labels, duplicate request protection, Redis outage fail-closed behavior, viewer denial, and monitoring degradation. Verify vector retrieval against approved indexed documents.
+7. Obtain explicit production research activation approval. Keep live trading disabled independently. Do not grant the research service broker credentials or order permissions.
+
+## Rollback
+
+Disable the research flag in the managed service environment, restart the backend through the approved deployment procedure, and verify research endpoints fail closed and normal paper trading health remains intact. If code rollback is required, use the previously recorded approved deployment target. Do not drop databases, delete reservation records, or change broker settings as part of AI rollback.
