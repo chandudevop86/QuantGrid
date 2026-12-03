@@ -23,7 +23,11 @@ def ai_status():
     try:
         result = subprocess.run(
             ["/root/venv/bin/python", str(ROOT / "services/ai-agent-service/monitor_cli.py")],
-            capture_output=True, text=True, timeout=25, check=False)
+            capture_output=True, text=True, timeout=25, check=False,
+            env={k: os.environ[k] for k in ("QUANTGRID_AI_READ_DATABASE_URL",
+                 "QUANTGRID_OPTION_PAPER_LEDGER", "QUANTGRID_NSE_HOLIDAYS") if k in os.environ})
+        if len(result.stdout) > 4096:
+            raise ValueError("oversized monitor response")
         data = json.loads(result.stdout)
         if result.returncode != 0 or type(data.get("healthy")) is not bool:
             raise ValueError("invalid monitor")
@@ -72,7 +76,8 @@ def telegram_status(report, *, state_dir=STATE):
                 data=json.dumps({"chat_id": chat, "text": message[:3500]}).encode(),
                 headers={"Content-Type": "application/json"})
             with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=5) as response:
-                if response.status != 200 or json.loads(response.read(65536)).get("ok") is not True:
+                raw = response.read(65537)
+                if len(raw) > 65536 or response.status != 200 or json.loads(raw).get("ok") is not True:
                     raise ValueError("delivery rejected")
             fd, temporary = tempfile.mkstemp(dir=state_dir)
             with os.fdopen(fd, "w") as stream:
