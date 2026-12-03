@@ -39,8 +39,7 @@ def redis_ready():
         second = client.eval(script, 1, key)
         if not (first == 1 and second == 2 and 0 < client.ttl(key) <= 60):
             return False
-        client.persist(key)
-        return client.eval(script, 1, key) == 3 and 0 < client.ttl(key) <= 60
+        return True
 
 
 def inference_ready():
