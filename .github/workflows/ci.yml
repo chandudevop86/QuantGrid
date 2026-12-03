@@ -19,6 +19,7 @@ jobs:
           python -m unittest discover -s tests -p test_knowledge_base.py
           python -m unittest discover -s tests -p test_local_vectors.py
           python -m unittest discover -s tests -p test_market_history.py
+          python -m unittest discover -s tests -p test_market_monitor.py
           PYTHONPATH=../trading-service:. python -m unittest discover -s tests -p test_market_intelligence.py
 
   ai-pgvector:
@@ -44,7 +45,9 @@ jobs:
         working-directory: services/ai-agent-service
         env:
           AI_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/quantgrid_ai_test
-        run: python -m unittest discover -s tests -p test_pgvector_integration.py
+        run: |
+          python -m unittest discover -s tests -p test_pgvector_integration.py
+          python -m unittest discover -s tests -p test_market_database_integration.py
 
   backend:
     name: Backend quality gates

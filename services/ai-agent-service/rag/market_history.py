@@ -20,6 +20,15 @@ def summarize(candles, signals, trades, *, now):
                 or not lo <= min(op, close) <= max(op, close) <= hi):
             raise ValueError("invalid candle")
         previous = ts
+    # Restrict levels to the latest contiguous run, never bridge overnight gaps.
+    run = [candles[-1]]
+    for bar in reversed(candles[:-1]):
+        if run[-1][0] - bar[0] != timedelta(minutes=1):
+            break
+        run.append(bar)
+    if len(run) < 20:
+        raise ValueError("insufficient contiguous candle history")
+    candles = list(reversed(run))
     last = candles[-1][0]
     age = (now - last).total_seconds()
     # Historical range, not a predictive price level.
@@ -28,6 +37,17 @@ def summarize(candles, signals, trades, *, now):
               "method": "observed window low/high", "bars": len(candles),
               "latest_close": candles[-1][4], "as_of": last.isoformat(),
               "age_seconds": age, "recent": age <= 180}
+    # Confirmed two-bar swing pivots, excluding unconfirmed right edge.
+    lows, highs = [], []
+    for i in range(2, len(candles)-2):
+        neighbors = candles[i-2:i] + candles[i+1:i+3]
+        if all(candles[i][3] < b[3] for b in neighbors):
+            lows.append(candles[i][3])
+        if all(candles[i][2] > b[2] for b in neighbors):
+            highs.append(candles[i][2])
+    close = candles[-1][4]
+    levels["pivot_support"] = max((x for x in lows if x <= close), default=None)
+    levels["pivot_resistance"] = min((x for x in highs if x >= close), default=None)
     counts = {}
     for strategy, side, status in signals:
         if strategy in STRATEGIES and side in ("BUY", "SELL") and status in ("ACTIVE", "REJECTED", "STALE"):
@@ -51,7 +71,7 @@ def summarize(candles, signals, trades, *, now):
 def read_history(connection):
     """Dedicated SELECT-only role required; caller provides idle psycopg connection."""
     with connection.transaction():
-        connection.execute("SET TRANSACTION READ ONLY")
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         connection.execute("SET LOCAL statement_timeout = '5s'")
         now = datetime.now(timezone.utc)
         candles = connection.execute(

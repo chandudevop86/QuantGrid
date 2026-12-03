@@ -37,4 +37,4 @@ class HistoryTests(unittest.TestCase):
         result = explain_history(conn, gateway)
         self.assertFalse(result["order_authorized"])
         self.assertFalse(gateway.analyze.call_args.kwargs["allow_cloud"])
-        self.assertEqual(conn.execute.call_args_list[0].args[0], "SET TRANSACTION READ ONLY")
+        self.assertEqual(conn.execute.call_args_list[0].args[0], "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
