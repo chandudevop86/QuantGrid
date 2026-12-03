@@ -14,7 +14,9 @@ jobs:
           python-version: "3.12"
       - name: Offline LLM gateway tests
         working-directory: services/ai-agent-service
-        run: python -m unittest discover -s tests -p test_llm.py
+        run: |
+          python -m unittest discover -s tests -p test_llm.py
+          python -m unittest discover -s tests -p test_knowledge_base.py
 
   backend:
     name: Backend quality gates
