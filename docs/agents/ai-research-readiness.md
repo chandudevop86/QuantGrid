@@ -25,3 +25,17 @@ Redis rate limiting and token-owned inference leases are distributed. A result i
 ## Rollback
 
 Disable the research flag in the managed service environment, restart the backend through the approved deployment procedure, and verify research endpoints fail closed and normal paper trading health remains intact. If code rollback is required, use the previously recorded approved deployment target. Do not drop databases, delete reservation records, or change broker settings as part of AI rollback.
+
+
+### Single-host inference guard
+
+Provision a stable, service-owned private directory for QUANTGRID_AI_HOST_LOCK_PATH
+(default /var/lib/quantgrid/ai-inference.lock). All backend workers must use the
+same local filesystem inode and service UID. Never unlink or replace the lock
+file while workers are running. The host flock is held across the Redis lease
+and synchronous inference subprocess; missing or unsafe lock files fail closed.
+This protects cooperating workers on one host from volatile Redis key loss.
+It does not fence multiple hosts or prove Ollama stops generation after client
+timeout or worker death. Keep research disabled after process crashes, model
+timeouts or infrastructure failover until operators verify Ollama is idle.
+Real restart/failover and orphaned inference tests remain release gates.

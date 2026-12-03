@@ -4,6 +4,7 @@ import multiprocessing as mp
 import os
 from pathlib import Path
 import time
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -29,7 +30,10 @@ def contender(queue, release):
 @unittest.skipUnless(os.getenv("QUANTGRID_AI_ISOLATED_REDIS_TEST") == "true", "isolated CI Redis required")
 class LeaseIntegration(unittest.TestCase):
     def setUp(self):
-        self.env = patch.dict(os.environ, {"QUANTGRID_AI_RATE_REDIS_URL": URL})
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.env = patch.dict(os.environ, {"QUANTGRID_AI_RATE_REDIS_URL": URL,
+                                           "QUANTGRID_AI_HOST_LOCK_PATH": directory.name + "/inference.lock"})
         self.env.start()
         self.addCleanup(self.env.stop)
         self.client = redis.Redis.from_url(URL)
@@ -56,13 +60,13 @@ class LeaseIntegration(unittest.TestCase):
         self.assertFalse(self.client.exists(KEY))
 
     def test_expired_owner_cannot_release_successor(self):
-        with self.assertRaises(HTTPException) as lost, lease.inference_lease():
+        with self.assertRaises(HTTPException) as lost, lease.redis_lease():
             self.client.pexpire(KEY, 50)
             deadline = time.monotonic() + 3
             while self.client.exists(KEY) and time.monotonic() < deadline:
                 time.sleep(.02)
             self.assertFalse(self.client.exists(KEY))
-            successor = lease.inference_lease()
+            successor = lease.redis_lease()
             successor.__enter__()
             replacement = self.client.get(KEY)
         try:
@@ -86,3 +90,30 @@ class LeaseIntegration(unittest.TestCase):
                 # Simulate loss of volatile lock state without touching other keys.
                 self.client.delete(KEY)
         self.assertEqual(error.exception.status_code,503)
+
+    def test_volatile_key_loss_blocks_other_process(self):
+        ctx = mp.get_context("spawn")
+        queue, release = ctx.Queue(), ctx.Event()
+        worker = ctx.Process(target=contender, args=(queue, release))
+        try:
+            with self.assertRaises(HTTPException) as lost, lease.inference_lease():
+                self.client.delete(KEY)
+                worker.start()
+                self.assertEqual(queue.get(timeout=20), 429)
+            self.assertEqual(lost.exception.status_code, 503)
+        finally:
+            release.set()
+            if worker.pid is not None:
+                worker.join(5)
+                if worker.is_alive():
+                    worker.terminate()
+                    worker.join(5)
+        with lease.inference_lease():
+            self.assertTrue(self.client.exists(KEY))
+
+    def test_missing_host_lock_directory_fails_closed(self):
+        with patch.dict(os.environ, {"QUANTGRID_AI_HOST_LOCK_PATH": "/nonexistent/quantgrid/lock"}):
+            with self.assertRaises(HTTPException) as error:
+                with lease.inference_lease():
+                    self.fail("host guard bypassed")
+            self.assertEqual(error.exception.status_code, 503)

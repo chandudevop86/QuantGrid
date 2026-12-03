@@ -1,12 +1,14 @@
 """Token-owned inference lease, independent of API initialization."""
 import os
+import fcntl
+import stat
 from contextlib import contextmanager
 from uuid import uuid4
 from time import monotonic
 from fastapi import HTTPException
 
 @contextmanager
-def inference_lease():
+def redis_lease():
     """Cross-process best-effort lease; fail closed on Redis acquisition failure."""
     import redis
     token = uuid4().hex
@@ -43,3 +45,28 @@ def inference_lease():
         client.close()
 
 
+
+@contextmanager
+def inference_lease():
+    """Serialize cooperating workers on one Linux host, even if Redis loses state."""
+    path = os.getenv("QUANTGRID_AI_HOST_LOCK_PATH", "/var/lib/quantgrid/ai-inference.lock")
+    fd = None
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+            raise OSError("unsafe lock file")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        if fd is not None:
+            os.close(fd)
+        raise HTTPException(429, "Research busy") from None
+    except OSError:
+        if fd is not None:
+            os.close(fd)
+        raise HTTPException(503, "Research host guard unavailable") from None
+    try:
+        with redis_lease():
+            yield
+    finally:
+        os.close(fd)
