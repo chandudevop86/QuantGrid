@@ -33,7 +33,7 @@ def authorize(user=Depends(current_user)):
         url = os.environ["QUANTGRID_AI_RATE_REDIS_URL"]
         with redis.Redis.from_url(url, socket_timeout=2, socket_connect_timeout=2) as client:
             count = client.eval(
-                "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end; return n",
+                "local n=redis.call('INCR',KEYS[1]); if redis.call('TTL',KEYS[1])<0 then redis.call('EXPIRE',KEYS[1],60) end; return n",
                 1, f"quantgrid:ai:rate:v1:{int(user.id)}")
         if type(count) is not int or count < 1:
             raise ValueError("invalid rate response")
@@ -90,7 +90,7 @@ def monitoring(_user=Depends(authorize)):
         data = json.loads(raw)
         stamp = datetime.fromisoformat(data["timestamp_utc"])
         age = (datetime.now(timezone.utc)-stamp).total_seconds()
-        if not 0 <= age <= 180 or type(data["healthy"]) is not bool:
+        if stamp.utcoffset() is None or not 0 <= age <= 180 or type(data["healthy"]) is not bool:
             raise ValueError("stale status")
         return {"status":"healthy" if data["healthy"] else "degraded", "as_of":stamp.isoformat()}
     except (OSError, ValueError, TypeError, KeyError):

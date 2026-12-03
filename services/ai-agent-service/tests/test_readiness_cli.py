@@ -29,3 +29,27 @@ class ReadinessTests(unittest.TestCase):
             link.symlink_to(path)
             with self.assertRaises(OSError):
                 readiness_cli.watchdog_ready(link)
+
+    def test_watchdog_freshness_boundaries(self):
+        from datetime import datetime, timezone, timedelta
+        now = datetime.now(timezone.utc)
+        for age, expected in [(0,True),(180,True),(181,False),(-1,False)]:
+            with self.subTest(age=age):
+                self.assertEqual(readiness_cli.snapshot_fresh({"timestamp_utc":(now-timedelta(seconds=age)).isoformat(),"healthy":True},now),expected)
+        for data in [{"timestamp_utc":now.replace(tzinfo=None).isoformat(),"healthy":True},{"timestamp_utc":now.isoformat(),"healthy":False},{"timestamp_utc":now.isoformat(),"healthy":1},{}]:
+            self.assertFalse(readiness_cli.snapshot_fresh(data,now))
+
+    def test_database_rejects_column_writes_and_membership(self):
+        from unittest.mock import MagicMock
+        import sys
+        driver = MagicMock()
+        db = driver.connect.return_value.__enter__.return_value
+        for rows, expected in [
+            ([(False,)*5,(False,),(False,False),(True,False,False)],True),
+            ([(False,)*5,(False,),(False,False),(True,False,True)],False),
+            ([(False,)*5,(True,)],False),
+            ([(False,)*5,(False,),(False,True)],False),
+        ]:
+            db.execute.return_value.fetchone.side_effect = rows
+            with patch.dict(sys.modules,{"psycopg":driver}), patch.dict("os.environ",{"TEST_DSN":"synthetic"}):
+                self.assertEqual(readiness_cli.database_ready("TEST_DSN",("public.example",)),expected)

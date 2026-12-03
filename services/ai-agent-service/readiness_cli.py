@@ -34,10 +34,13 @@ def redis_ready():
         if client.ping() is not True:
             return False
         key = "quantgrid:ai:rate:v1:preflight:" + uuid4().hex
-        script = "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end; return n"
+        script = "local n=redis.call('INCR',KEYS[1]); if redis.call('TTL',KEYS[1])<0 then redis.call('EXPIRE',KEYS[1],60) end; return n"
         first = client.eval(script, 1, key)
         second = client.eval(script, 1, key)
-        return first == 1 and second == 2 and 0 < client.ttl(key) <= 60
+        if not (first == 1 and second == 2 and 0 < client.ttl(key) <= 60):
+            return False
+        client.persist(key)
+        return client.eval(script, 1, key) == 3 and 0 < client.ttl(key) <= 60
 
 
 def inference_ready():
@@ -58,8 +61,18 @@ def watchdog_ready(path="/var/lib/quantgrid/ai-dashboard-status.json"):
     if len(raw) > 4096:
         return False
     data = json.loads(raw)
-    age = (datetime.now(timezone.utc) - datetime.fromisoformat(data["timestamp_utc"])).total_seconds()
-    return 0 <= age <= 180 and data["healthy"] is True
+    return snapshot_fresh(data)
+
+
+def snapshot_fresh(data, now=None):
+    try:
+        stamp = datetime.fromisoformat(data["timestamp_utc"])
+        if stamp.utcoffset() is None:
+            return False
+        age = ((now or datetime.now(timezone.utc)) - stamp).total_seconds()
+        return 0 <= age <= 180 and data["healthy"] is True
+    except (ValueError, TypeError, KeyError):
+        return False
 
 
 def database_ready(variable, tables):
@@ -71,12 +84,18 @@ def database_ready(variable, tables):
             role = db.execute("SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls FROM pg_roles WHERE rolname=current_user").fetchone()
             if role is None or any(role):
                 return False
+            # Dedicated login: reject all inherited or assumable roles.
+            if db.execute("SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname <> current_user AND pg_has_role(current_user, oid, 'MEMBER'))").fetchone() != (False,):
+                return False
+            if db.execute("SELECT has_database_privilege(current_user,current_database(),'CREATE'), EXISTS (SELECT 1 FROM pg_namespace WHERE has_schema_privilege(current_user,oid,'CREATE'))").fetchone() != (False,False):
+                return False
             for table in tables:
                 if not re.fullmatch(r"[a-z_]+\.[a-z_]+", table):
                     return False
                 row = db.execute("""SELECT has_table_privilege(current_user,%s,'SELECT'),
-                    has_table_privilege(current_user,%s,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')""", (table,table)).fetchone()
-                if row != (True,False):
+                    has_table_privilege(current_user,%s,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES'),
+                    has_any_column_privilege(current_user,%s,'INSERT,UPDATE,REFERENCES')""", (table,table,table)).fetchone()
+                if row != (True,False,False):
                     return False
             return True
 
