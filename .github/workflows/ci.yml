@@ -17,6 +17,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p test_llm.py
           python -m unittest discover -s tests -p test_knowledge_base.py
+          python -m unittest discover -s tests -p test_local_vectors.py
 
   backend:
     name: Backend quality gates
