@@ -20,6 +20,7 @@ jobs:
           python -m unittest discover -s tests -p test_local_vectors.py
           python -m unittest discover -s tests -p test_market_history.py
           python -m unittest discover -s tests -p test_market_monitor.py
+          PYTHONPATH=../../scripts:. python -m unittest discover -s tests -p test_watchdog_ai.py
           PYTHONPATH=../trading-service:. python -m unittest discover -s tests -p test_market_intelligence.py
 
   ai-pgvector:
