@@ -175,6 +175,18 @@ def main() -> int:
     report = {"timestamp_utc": datetime.now(timezone.utc).isoformat(),
               "healthy": all(x["ok"] for x in checks), "checks": checks,
               "mode": "read_only_no_broker_orders_no_auto_restart"}
+    if os.getenv("QUANTGRID_AI_MONITOR_ENABLED") == "true":
+        temporary = None
+        try:
+            fd, temporary = tempfile.mkstemp(dir="/var/lib/quantgrid")
+            with os.fdopen(fd, "w") as stream:
+                json.dump({"timestamp_utc": report["timestamp_utc"], "healthy": report["healthy"]}, stream)
+            os.replace(temporary, "/var/lib/quantgrid/ai-dashboard-status.json")
+        except OSError:
+            pass
+        finally:
+            if temporary:
+                Path(temporary).unlink(missing_ok=True)
     report["notification"] = notify_status(report)
     from watchdog_ai import telegram_status
     report["telegram"] = telegram_status(report)

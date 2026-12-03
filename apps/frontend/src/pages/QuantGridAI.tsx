@@ -6,11 +6,16 @@ export default function QuantGridAI() {
   const [language, setLanguage] = useState<"en" | "te">("en");
   const [question, setQuestion] = useState("");
   const [result,setResult] = useState<Research|null>(null);
+  const [monitor,setMonitor] = useState<{status:string;as_of:string|null}|null>(null);
+  async function refreshMonitor() {
+    setMonitor(null);
+    try { const response = await API.get("/ai/research/monitoring"); setMonitor(response.data); } catch { setMonitor(null); }
+  }
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState(false);
   async function ask() {
     setBusy(true); setError(false); setResult(null);
-    try { const response = await API.post<Research>("/ai/research/chat",{question,language},{timeout:40000});
+    try { const response = await API.post<Research>("/ai/research/chat",{question,language},{timeout:70000});
       if(response.data.order_authorized !== false) throw new Error("Invalid research response");
       setResult(response.data);
     } catch { setError(true); } finally { setBusy(false); }
@@ -32,6 +37,6 @@ export default function QuantGridAI() {
     </section>
     <section><h2>{te ? "మార్కెట్ విశ్లేషణ" : "Market intelligence"}</h2>{result?.market ? <p>NIFTY {result.market.latest_close} · {result.market.as_of} · {result.market.recent ? "Recent" : "Historical"} · Support {result.market.pivot_support ?? "—"} · Resistance {result.market.pivot_resistance ?? "—"}</p> : <p>{te ? "ధృవీకరించిన డేటా అందుబాటులో లేదు." : "No verified market snapshot available."}</p>}</section>
     <section><h2>{te ? "ఆధారాలు" : "Knowledge citations"}</h2>{result?.sources.length ? <ul>{result.sources.map((s,i)=><li key={i}>{s.source}:{s.start_line}–{s.end_line}</li>)}</ul> : <p>{te ? "ఆధారాలు ఇంకా లేవు." : "No retrieved evidence."}</p>}</section>
-    <section><h2>{te ? "పర్యవేక్షణ" : "Monitoring status"}</h2><p>{te ? "స్థితి తెలియదు." : "Status unknown — watchdog feed not connected."}</p></section>
+    <section><h2>{te ? "పర్యవేక్షణ" : "Monitoring status"}</h2><button type="button" onClick={refreshMonitor}>{te ? "స్థితి చూడండి" : "Refresh status"}</button><p>{monitor?.status ?? "Unknown"} {monitor?.as_of ?? ""}</p></section>
   </main>;
 }

@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ConfigDict
 from typing import Literal
+from datetime import datetime, timezone
 from Backend.presentation.api.auth import current_user
 
 router = APIRouter(prefix="/ai/research", tags=["AI research"])
@@ -39,6 +40,55 @@ def authorize(user=Depends(current_user)):
     return user
 
 
+class Citation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    source: Literal["docs/architecture.md", "docs/StrategyRegistry.md", "docs/MarketRegime.md", "docs/TradeQuality.md", "docs/agents/quantgrid-ai-v1.md"]
+    start_line: int = Field(ge=1)
+    end_line: int = Field(ge=1)
+
+
+class Market(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    support_candidate: float
+    resistance_candidate: float
+    method: Literal["observed window low/high"]
+    bars: int = Field(ge=20, le=60)
+    latest_close: float
+    as_of: str
+    age_seconds: float = Field(ge=0)
+    recent: bool
+    pivot_support: float | None
+    pivot_resistance: float | None
+
+
+class ResearchResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    answer: str = Field(min_length=1, max_length=16000)
+    limitations: list[str] = Field(max_length=22)
+    sources: list[Citation] = Field(max_length=4)
+    market: Market | None
+    monitoring: None
+    order_authorized: Literal[False]
+
+
+@router.get("/monitoring")
+def monitoring(_user=Depends(authorize)):
+    # Only a fixed, sanitized snapshot; never read journal or notification state.
+    try:
+        with Path("/var/lib/quantgrid/ai-dashboard-status.json").open("rb") as stream:
+            raw = stream.read(4097)
+        if len(raw)>4096:
+            raise ValueError("oversized status")
+        data = json.loads(raw)
+        stamp = datetime.fromisoformat(data["timestamp_utc"])
+        age = (datetime.now(timezone.utc)-stamp).total_seconds()
+        if not 0 <= age <= 180 or type(data["healthy"]) is not bool:
+            raise ValueError("stale status")
+        return {"status":"healthy" if data["healthy"] else "degraded", "as_of":stamp.isoformat()}
+    except (OSError, ValueError, TypeError, KeyError):
+        return {"status":"unknown", "as_of":None}
+
+
 @router.post("/chat")
 def chat(payload: Question, _user=Depends(authorize)):
     if not payload.question.strip():
@@ -50,15 +100,15 @@ def chat(payload: Question, _user=Depends(authorize)):
         result = subprocess.run(
             ["/root/venv/bin/python", str(script)],
             input=payload.model_dump_json(), text=True, capture_output=True,
-            timeout=35, check=False,
-            env={k: os.environ[k] for k in ("QUANTGRID_AI_READ_DATABASE_URL", "QUANTGRID_OLLAMA_MODEL") if k in os.environ},
+            timeout=65, check=False,
+            env={k: os.environ[k] for k in ("QUANTGRID_AI_READ_DATABASE_URL", "QUANTGRID_AI_VECTOR_READ_DATABASE_URL", "QUANTGRID_OLLAMA_MODEL") if k in os.environ},
         )
         if result.returncode or len(result.stdout) > 65536:
             raise ValueError("invalid research response")
         data = json.loads(result.stdout)
         if data.get("order_authorized") is not False or not isinstance(data.get("answer"), str):
             raise ValueError("invalid research response")
-        return data
+        return ResearchResponse.model_validate(data).model_dump()
     except Exception:
         raise HTTPException(503,"Local research unavailable") from None
     finally:
