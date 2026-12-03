@@ -19,6 +19,31 @@ jobs:
           python -m unittest discover -s tests -p test_knowledge_base.py
           python -m unittest discover -s tests -p test_local_vectors.py
 
+  ai-pgvector:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg16
+        env:
+          POSTGRES_DB: quantgrid_ai_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d quantgrid_ai_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install "psycopg[binary]>=3.2,<4"
+      - name: Isolated vector database integration
+        working-directory: services/ai-agent-service
+        env:
+          AI_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/quantgrid_ai_test
+        run: python -m unittest discover -s tests -p test_pgvector_integration.py
+
   backend:
     name: Backend quality gates
     runs-on: ubuntu-latest
