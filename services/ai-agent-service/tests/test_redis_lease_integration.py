@@ -56,7 +56,7 @@ class LeaseIntegration(unittest.TestCase):
         self.assertFalse(self.client.exists(KEY))
 
     def test_expired_owner_cannot_release_successor(self):
-        with lease.inference_lease():
+        with self.assertRaises(HTTPException) as lost, lease.inference_lease():
             self.client.pexpire(KEY, 50)
             deadline = time.monotonic() + 3
             while self.client.exists(KEY) and time.monotonic() < deadline:
@@ -66,6 +66,7 @@ class LeaseIntegration(unittest.TestCase):
             successor.__enter__()
             replacement = self.client.get(KEY)
         try:
+            self.assertEqual(lost.exception.status_code,503)
             self.assertIsNotNone(replacement)
             self.assertEqual(self.client.get(KEY), replacement)
         finally:
@@ -78,3 +79,10 @@ class LeaseIntegration(unittest.TestCase):
                 with lease.inference_lease():
                     self.fail("guard bypassed")
             self.assertEqual(error.exception.status_code,503)
+
+    def test_lost_lease_discards_result(self):
+        with self.assertRaises(HTTPException) as error:
+            with lease.inference_lease():
+                # Simulate loss of volatile lock state without touching other keys.
+                self.client.delete(KEY)
+        self.assertEqual(error.exception.status_code,503)
