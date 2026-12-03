@@ -23,3 +23,29 @@ test("denied research does not show a fabricated answer", async () => {
   fireEvent.click(screen.getByRole("button",{name:"Ask AI"}));
   expect(await screen.findByText("Research unavailable or access denied.")).toBeTruthy();
 });
+
+test("clears stale answers when question changes", async () => {
+  vi.mocked(API.post).mockResolvedValue({data:{answer:"Old answer",limitations:[],sources:[],market:null,order_authorized:false}});
+  render(<QuantGridAI/>);
+  const question = screen.getByLabelText("Your question");
+  fireEvent.change(question,{target:{value:"NIFTY"}});
+  fireEvent.click(screen.getByRole("button",{name:"Ask AI"}));
+  expect(await screen.findByText("Old answer")).toBeTruthy();
+  fireEvent.change(question,{target:{value:"New question"}});
+  expect(screen.queryByText("Old answer")).toBeNull();
+});
+test("rejects execution-authorized response", async () => {
+  vi.mocked(API.post).mockResolvedValue({data:{answer:"Unsafe answer",order_authorized:true}});
+  render(<QuantGridAI/>);
+  fireEvent.change(screen.getByLabelText("Your question"),{target:{value:"NIFTY"}});
+  fireEvent.click(screen.getByRole("button",{name:"Ask AI"}));
+  expect(await screen.findByText("Research unavailable or access denied.")).toBeTruthy();
+  expect(screen.queryByText("Unsafe answer")).toBeNull();
+});
+test("monitor rejects stale status", async () => {
+  vi.mocked(API.get).mockResolvedValue({data:{status:"healthy",as_of:"2000-01-01T00:00:00Z"}});
+  render(<QuantGridAI/>);
+  fireEvent.click(screen.getByRole("button",{name:"Refresh status"}));
+  expect(await screen.findByText("Unknown")).toBeTruthy();
+  expect(screen.queryByText("Healthy")).toBeNull();
+});
