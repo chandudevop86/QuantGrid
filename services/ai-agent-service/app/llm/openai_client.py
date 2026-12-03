@@ -1,33 +1,8 @@
-from openai import OpenAI
-import os
+"""Compatibility entry point; local-only unless caller explicitly opts in."""
+from models.gateway import Gateway
 
 
-client = OpenAI(
-    api_key=os.getenv("OPENAI_API_KEY")
-)
-
-
-def ask_llm(
-    prompt: str,
-    model: str | None = None
-):
-
-    response = client.chat.completions.create(
-        model=model or os.getenv(
-            "LLM_MODEL",
-            "gpt-5.5-mini"
-        ),
-        messages=[
-            {
-                "role": "system",
-                "content":
-                "You are QuantGrid AI Engineering Assistant."
-            },
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ]
-    )
-
-    return response.choices[0].message.content
+def ask_llm(prompt: str, model: str | None = None, *, allow_cloud=False):
+    if model is not None:
+        raise ValueError("configure models through server environment")
+    return Gateway().analyze(prompt, allow_cloud=allow_cloud).answer
