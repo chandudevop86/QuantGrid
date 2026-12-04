@@ -169,10 +169,27 @@ def option_recovery_status() -> dict:
 
 def main() -> int:
     checks = [service_status(name) for name in SERVICES] + [api_status(), scanner_status(), option_recovery_status(), broker_status()]
+    if os.getenv("QUANTGRID_AI_MONITOR_ENABLED") == "true":
+        from watchdog_ai import ai_status
+        checks.append(ai_status())
     report = {"timestamp_utc": datetime.now(timezone.utc).isoformat(),
               "healthy": all(x["ok"] for x in checks), "checks": checks,
               "mode": "read_only_no_broker_orders_no_auto_restart"}
+    if os.getenv("QUANTGRID_AI_MONITOR_ENABLED") == "true":
+        temporary = None
+        try:
+            fd, temporary = tempfile.mkstemp(dir="/var/lib/quantgrid")
+            with os.fdopen(fd, "w") as stream:
+                json.dump({"timestamp_utc": report["timestamp_utc"], "healthy": report["healthy"]}, stream)
+            os.replace(temporary, "/var/lib/quantgrid/ai-dashboard-status.json")
+        except OSError:
+            pass
+        finally:
+            if temporary:
+                Path(temporary).unlink(missing_ok=True)
     report["notification"] = notify_status(report)
+    from watchdog_ai import telegram_status
+    report["telegram"] = telegram_status(report)
     print(json.dumps(report, separators=(",", ":")))
     return 0 if report["healthy"] else 1
 

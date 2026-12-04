@@ -55,6 +55,8 @@ class RepositoryChunker:
         overlap: int = 20,
     ) -> None:
 
+        if not 0 <= overlap < chunk_size:
+            raise ValueError("invalid chunk size or overlap")
         self.chunk_size = chunk_size
         self.overlap = overlap
 
@@ -152,6 +154,8 @@ class RepositoryChunker:
 
             index += 1
 
+            if end == len(lines):
+                break
             start = end - self.overlap
 
             if start < 0:

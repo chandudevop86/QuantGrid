@@ -16,6 +16,7 @@ const Execution = lazy(() => import("./pages/Execution"));
 const InstitutionalDashboard = lazy(() => import("./pages/InstitutionalDashboard"));
 const Investing = lazy(() => import("./pages/Investing"));
 const Jobs = lazy(() => import("./pages/Jobs"));
+const QuantGridAI = lazy(() => import("./pages/QuantGridAI"));
 const MarketCopilot = lazy(() => import("./pages/MarketCopilot"));
 const ManagementHub = lazy(() => import("./pages/ManagementHub"));
 const Operations = lazy(() => import("./pages/Operations"));
@@ -57,6 +58,7 @@ export default function App() {
     <Route path="/live" element={<Navigate to="/strategies" replace />} />
     <Route path="/analysis" element={<Navigate to="/strategies" replace />} />
     <Route path="/copilot" element={subscribe("/copilot", "dashboard.advanced", <MarketCopilot />)} />
+    <Route path="/copilot/research" element={subscribe("/copilot", "dashboard.advanced", <QuantGridAI />)} />
     <Route path="/ai-scanner" element={subscribe("/ai-scanner", "signals.recent_25", <AiScanner />)} />
     <Route path="/option-chain" element={<Navigate to="/market" replace />} />
     <Route path="/dhan-login" element={protect("/dhan-login", <DhanLogin />)} />
