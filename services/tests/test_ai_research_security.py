@@ -3,6 +3,7 @@ from unittest.mock import patch
 import pytest
 from fastapi import HTTPException
 from Backend.presentation.api import ai_research as api
+from Backend.presentation.api.ai_inference_lease import redis_lease
 
 
 def test_access_and_rate(monkeypatch):
@@ -68,9 +69,9 @@ def test_distributed_lease_busy_and_release(monkeypatch):
         client = factory.return_value
         client.set.side_effect = [True, None]
         client.get.side_effect = lambda key: client.set.call_args_list[0].args[1].encode()
-        with api.inference_lease():
+        with redis_lease():
             with pytest.raises(HTTPException) as error:
-                with api.inference_lease():
+                with redis_lease():
                     pytest.fail("duplicate inference")
             assert error.value.status_code == 429
             client.eval.assert_not_called()
@@ -82,7 +83,7 @@ def test_distributed_lease_unavailable(monkeypatch):
     monkeypatch.setenv("QUANTGRID_AI_RATE_REDIS_URL", "redis://localhost:6379/15")
     with patch("redis.Redis.from_url", side_effect=OSError("private")):
         with pytest.raises(HTTPException) as error:
-            with api.inference_lease():
+            with redis_lease():
                 pytest.fail("inference without guard")
         assert error.value.status_code == 503
 
@@ -94,7 +95,34 @@ def test_distributed_lease_lost_owner(monkeypatch):
         client.set.return_value = True
         client.get.return_value = None
         with pytest.raises(HTTPException) as error:
-            with api.inference_lease():
+            with redis_lease():
                 pass
         assert error.value.status_code == 503
         client.eval.assert_called_once()
+
+
+def test_host_guard_contention(monkeypatch, tmp_path):
+    from contextlib import nullcontext
+    from Backend.presentation.api import ai_inference_lease as guards
+    monkeypatch.setenv("QUANTGRID_AI_HOST_LOCK_PATH", str(tmp_path / "inference.lock"))
+    with patch.object(guards, "redis_lease", return_value=nullcontext()) as redis_guard:
+        with guards.inference_lease():
+            with pytest.raises(HTTPException) as error:
+                with guards.inference_lease():
+                    pytest.fail("duplicate host inference")
+            assert error.value.status_code == 429
+            redis_guard.assert_called_once()
+        with guards.inference_lease():
+            pass
+        assert redis_guard.call_count == 2
+
+
+def test_host_guard_missing_directory(monkeypatch, tmp_path):
+    from Backend.presentation.api import ai_inference_lease as guards
+    monkeypatch.setenv("QUANTGRID_AI_HOST_LOCK_PATH", str(tmp_path / "missing" / "inference.lock"))
+    with patch.object(guards, "redis_lease") as redis_guard:
+        with pytest.raises(HTTPException) as error:
+            with guards.inference_lease():
+                pytest.fail("missing host guard")
+        assert error.value.status_code == 503
+        redis_guard.assert_not_called()
