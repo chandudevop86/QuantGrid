@@ -39,3 +39,15 @@ It does not fence multiple hosts or prove Ollama stops generation after client
 timeout or worker death. Keep research disabled after process crashes, model
 timeouts or infrastructure failover until operators verify Ollama is idle.
 Real restart/failover and orphaned inference tests remain release gates.
+
+### EC2 host-lock preflight
+
+The repository backend unit provisions the same private StateDirectory as the
+root watchdog. Verify the installed unit matches before any approved rollout;
+repository changes do not update the installed unit automatically. Do not change
+the service UID or state directory ownership without a separate migration plan.
+With research disabled and inference idle, run readiness under the backend
+identity and environment. The host_lock check acquires and closes the actual
+lock file without unlinking it; a busy, missing or unsafe directory blocks
+readiness. Never delete a lock file to clear contention. This check does not
+prove recovery of orphaned Ollama generation or multi-host fencing.

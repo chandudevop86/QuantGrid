@@ -1,5 +1,6 @@
 """Preflight with an expiring synthetic Redis key; no trading or database writes."""
 import json
+import fcntl
 import os
 import re
 import stat
@@ -99,9 +100,26 @@ def database_ready(variable, tables):
             return True
 
 
+def host_lock_ready():
+    path = os.getenv("QUANTGRID_AI_HOST_LOCK_PATH", "/var/lib/quantgrid/ai-inference.lock")
+    parent = os.stat(os.path.dirname(path), follow_symlinks=False)
+    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.geteuid() or parent.st_mode & 0o077:
+        return False
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+            return False
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    finally:
+        os.close(fd)
+
+
 def run_checks():
     checks = {
         "research_disabled": lambda: os.getenv("QUANTGRID_AI_RESEARCH_ENABLED") != "true",
+        "host_lock": host_lock_ready,
         "local_models": models_ready,
         "redis_scripting": redis_ready,
         "local_inference": inference_ready,

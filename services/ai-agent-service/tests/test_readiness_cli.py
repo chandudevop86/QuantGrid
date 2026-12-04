@@ -5,13 +5,13 @@ import readiness_cli
 
 class ReadinessTests(unittest.TestCase):
     def test_all_checks_pass_without_authorizing_orders(self):
-        with patch.dict("os.environ", {"QUANTGRID_AI_RESEARCH_ENABLED":"false"}), patch.object(readiness_cli,"models_ready",return_value=True), patch.object(readiness_cli,"redis_ready",return_value=True), patch.object(readiness_cli,"inference_ready",return_value=True), patch.object(readiness_cli,"watchdog_ready",return_value=True), patch.object(readiness_cli,"database_ready",return_value=True):
+        with patch.dict("os.environ", {"QUANTGRID_AI_RESEARCH_ENABLED":"false"}), patch.object(readiness_cli,"host_lock_ready",return_value=True), patch.object(readiness_cli,"models_ready",return_value=True), patch.object(readiness_cli,"redis_ready",return_value=True), patch.object(readiness_cli,"inference_ready",return_value=True), patch.object(readiness_cli,"watchdog_ready",return_value=True), patch.object(readiness_cli,"database_ready",return_value=True):
             result = readiness_cli.run_checks()
         self.assertTrue(result["preflight_passed"])
         self.assertIs(result["order_authorized"],False)
 
     def test_failure_is_sanitized_and_blocks_preflight(self):
-        with patch.dict("os.environ", {"QUANTGRID_AI_RESEARCH_ENABLED":"true"}), patch.object(readiness_cli,"models_ready",side_effect=RuntimeError("private detail")), patch.object(readiness_cli,"redis_ready",return_value=False), patch.object(readiness_cli,"inference_ready",return_value=True), patch.object(readiness_cli,"watchdog_ready",return_value=True), patch.object(readiness_cli,"database_ready",return_value=False):
+        with patch.dict("os.environ", {"QUANTGRID_AI_RESEARCH_ENABLED":"true"}), patch.object(readiness_cli,"host_lock_ready",return_value=True), patch.object(readiness_cli,"models_ready",side_effect=RuntimeError("private detail")), patch.object(readiness_cli,"redis_ready",return_value=False), patch.object(readiness_cli,"inference_ready",return_value=True), patch.object(readiness_cli,"watchdog_ready",return_value=True), patch.object(readiness_cli,"database_ready",return_value=False):
             result = readiness_cli.run_checks()
         self.assertFalse(result["preflight_passed"])
         self.assertNotIn("private detail",str(result))
@@ -53,3 +53,23 @@ class ReadinessTests(unittest.TestCase):
             db.execute.return_value.fetchone.side_effect = rows
             with patch.dict(sys.modules,{"psycopg":driver}), patch.dict("os.environ",{"TEST_DSN":"synthetic"}):
                 self.assertEqual(readiness_cli.database_ready("TEST_DSN",("public.example",)),expected)
+
+    def test_host_lock_readiness(self):
+        import tempfile
+        import os
+        import fcntl
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "inference.lock"
+            with patch.dict("os.environ", {"QUANTGRID_AI_HOST_LOCK_PATH":str(path)}):
+                self.assertTrue(readiness_cli.host_lock_ready())
+                with path.open("rb") as stream:
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    with self.assertRaises(BlockingIOError):
+                        readiness_cli.host_lock_ready()
+                self.assertTrue(readiness_cli.host_lock_ready())
+                path.chmod(0o644)
+                self.assertFalse(readiness_cli.host_lock_ready())
+                path.chmod(0o600)
+                os.chmod(directory,0o755)
+                self.assertFalse(readiness_cli.host_lock_ready())
