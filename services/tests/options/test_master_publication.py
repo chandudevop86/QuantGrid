@@ -43,14 +43,15 @@ def test_nonroot_cannot_publish(monkeypatch):
 @pytest.fixture
 def isolated_store(monkeypatch, tmp_path):
     import os
-    from types import SimpleNamespace
     from Backend.application.options import trusted_master_store as store
     # Emulate root ownership only for the isolated test directory and files.
     # All filesystem operations (including rename and fsync) remain real.
     original = os.fstat
     def owned(fd):
         info = original(fd)
-        return SimpleNamespace(st_uid=0, st_mode=info.st_mode, st_nlink=info.st_nlink)
+        values = list(info)
+        values[4] = 0  # st_uid; preserve all other stat fields
+        return os.stat_result(values)
     monkeypatch.setattr(os, "fstat", owned)
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     monkeypatch.setattr(store, "ROOT", tmp_path)
