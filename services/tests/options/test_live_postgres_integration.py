@@ -130,74 +130,15 @@ def test_account_isolation_and_unprovisioned_rejection(pg):
         key="new-request-identifier-0001", premium_rupees=100)["state"] == "reserved"
 
 
-def test_immutable_order_binding_and_replay(pg):
-    engine, account = pg
-    args = dict(broker_account_id=account, actor_id="trader",
-                key="binding-request-identifier-0001")
-    reserve_postgres_premium(engine, **args, premium_rupees=250)
-    first = bind_postgres_broker_order(
-        engine, **args, broker_order_id="order-1", security_id="12345")
-    replay = bind_postgres_broker_order(
-        engine, **args, broker_order_id="order-1", security_id="12345")
-    assert first["bound"] is True and first["replayed"] is False
-    assert replay["replayed"] is True
-    with pytest.raises(PostgresReservationRejected, match="immutable"):
-        bind_postgres_broker_order(
-            engine, **args, broker_order_id="order-2", security_id="12345")
 
 
-def test_order_cannot_bind_to_second_reservation(pg):
-    engine, account = pg
-    first = dict(broker_account_id=account, actor_id="trader",
-                 key="binding-request-identifier-0002")
-    second = dict(broker_account_id=account, actor_id="trader",
-                  key="binding-request-identifier-0003")
-    for args in (first, second):
-        reserve_postgres_premium(engine, **args, premium_rupees=250)
-    bind_postgres_broker_order(
-        engine, **first, broker_order_id="unique-order-1", security_id="12345")
-    from sqlalchemy.exc import IntegrityError
-    with pytest.raises(IntegrityError):
-        bind_postgres_broker_order(
-            engine, **second, broker_order_id="unique-order-1", security_id="12345")
 
-
-def test_real_postgres_submission_state_machine(pg):
-    engine, account = pg
-    args = dict(broker_account_id=account, actor_id="trader",
-                key="transition-request-identifier-0001")
-    reserve_postgres_premium(engine, **args, premium_rupees=300)
-    with pytest.raises(PostgresReservationRejected, match="binding required"):
-        transition_postgres_reservation(
-            engine, **args, expected_state="reserved", next_state="unknown")
-    bind_postgres_broker_order(
-        engine, **args, broker_order_id="transition-order-1", security_id="12345")
-    unknown = transition_postgres_reservation(
-        engine, **args, expected_state="reserved", next_state="unknown")
-    assert unknown["state"] == "unknown"
-    with pytest.raises(PostgresReservationRejected, match="state mismatch"):
-        transition_postgres_reservation(
-            engine, **args, expected_state="reserved", next_state="unknown")
-    submitted = transition_postgres_reservation(
-        engine, **args, expected_state="unknown", next_state="submitted")
-    assert submitted["state"] == "submitted"
-    with engine.connect() as conn:
-        state = conn.execute(text("""
-            SELECT state FROM option_live_pg_reservations
-            WHERE broker_account_id=:account AND idem_key=:key
-        """), {"account": account, "key": args["key"]}).scalar_one()
-    assert state == "submitted"
-
-
-def test_real_postgres_release_fails_closed_without_account_identity(pg):
+def test_real_postgres_release_fails_closed_without_account_identity(pg, monkeypatch):
     engine, account = pg
     args = dict(broker_account_id=account, actor_id="trader",
                 key="identity-request-identifier-0001")
     reserve_postgres_premium(engine, **args, premium_rupees=300)
-    bind_postgres_broker_order(
-        engine, **args, broker_order_id="identity-order-1", security_id="12345")
-    transition_postgres_reservation(
-        engine, **args, expected_state="reserved", next_state="unknown")
+    correlation = _verified_test_claim(engine, args, monkeypatch)
 
     class FakeClient:
         def get_fund_limits(self):
@@ -220,7 +161,7 @@ def test_real_postgres_release_fails_closed_without_account_identity(pg):
     assert state == "unknown"
 
 
-def test_timeout_restart_preserves_unknown_and_blocks_second_submission(pg):
+def test_timeout_restart_preserves_unknown_and_blocks_second_submission(pg, monkeypatch):
     """A timeout leaves exposure held across a new DB connection/process boundary.
 
     This exercises durable state, not an actual Dhan SDK submission.
@@ -229,10 +170,7 @@ def test_timeout_restart_preserves_unknown_and_blocks_second_submission(pg):
     args = dict(broker_account_id=account, actor_id="trader",
                 key="restart-timeout-request-0001")
     first = reserve_postgres_premium(engine, **args, premium_rupees=4900)
-    bind_postgres_broker_order(
-        engine, **args, broker_order_id="timeout-order-1", security_id="12345")
-    transition_postgres_reservation(
-        engine, **args, expected_state="reserved", next_state="unknown")
+    correlation = _verified_test_claim(engine, args, monkeypatch)
 
     # New engine simulates a fresh worker after the previous process died.
     restarted = create_engine(os.environ["QUANTGRID_TEST_POSTGRES_URL"])
@@ -243,10 +181,10 @@ def test_timeout_restart_preserves_unknown_and_blocks_second_submission(pg):
         assert replay["reservation_id"] == first["reservation_id"]
         assert replay["state"] == "unknown"
 
-        with pytest.raises(PostgresReservationRejected, match="state mismatch"):
+        with pytest.raises(PostgresReservationRejected, match="legacy reservation transition disabled"):
             transition_postgres_reservation(
                 restarted, **args, expected_state="reserved", next_state="unknown")
-        with pytest.raises(PostgresReservationRejected, match="reserved state"):
+        with pytest.raises(PostgresReservationRejected, match="legacy broker binding disabled"):
             bind_postgres_broker_order(
                 restarted, **args, broker_order_id="timeout-order-2",
                 security_id="12345")
@@ -264,7 +202,7 @@ def test_timeout_restart_preserves_unknown_and_blocks_second_submission(pg):
         restarted.dispose()
 
 
-def test_timeout_broker_missing_order_does_not_release_exposure(pg):
+def test_timeout_broker_missing_order_does_not_release_exposure(pg, monkeypatch):
     """A successful identity probe is insufficient when the broker order is absent."""
     from Backend.application.options.dhan_reconciliation_reader import (
         BrokerReconciliationUnavailable,
@@ -274,10 +212,7 @@ def test_timeout_broker_missing_order_does_not_release_exposure(pg):
     args = dict(broker_account_id=account, actor_id="trader",
                 key="missing-broker-order-request-0001")
     reserve_postgres_premium(engine, **args, premium_rupees=4900)
-    bind_postgres_broker_order(
-        engine, **args, broker_order_id="missing-order-1", security_id="12345")
-    transition_postgres_reservation(
-        engine, **args, expected_state="reserved", next_state="unknown")
+    correlation = _verified_test_claim(engine, args, monkeypatch)
 
     class MissingOrderClient:
         def get_fund_limits(self):
@@ -289,7 +224,7 @@ def test_timeout_broker_missing_order_does_not_release_exposure(pg):
         def get_positions(self):
             return {"status": "success", "data": []}
 
-    with pytest.raises(BrokerReconciliationUnavailable, match="missing or ambiguous"):
+    with pytest.raises(PostgresReservationRejected, match="unique broker correlation"):
         release_postgres_rejected_order(
             engine, **args, broker_order_id="missing-order-1",
             security_id="12345", sdk_client=MissingOrderClient(),
@@ -317,7 +252,7 @@ def test_unbound_reservation_survives_restart_and_retains_cap(pg):
         replay = reserve_postgres_premium(restarted, **args, premium_rupees=5000)
         assert replay["replayed"] is True
         assert replay["reservation_id"] == first["reservation_id"]
-        with pytest.raises(PostgresReservationRejected, match="binding required"):
+        with pytest.raises(PostgresReservationRejected, match="legacy reservation transition disabled"):
             transition_postgres_reservation(
                 restarted, **args, expected_state="reserved", next_state="unknown")
         with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
@@ -340,16 +275,13 @@ def test_concurrent_same_key_reserves_once(pg):
     assert sum(not result["replayed"] for result in results) == 1
 
 
-def test_reconciliation_outage_retains_exposure_across_restart(pg):
+def test_reconciliation_outage_retains_exposure_across_restart(pg, monkeypatch):
     """Simulated read-only broker outage must never free reserved exposure."""
     engine, account = pg
     args = dict(broker_account_id=account, actor_id="trader",
                 key="outage-restart-request-0001")
     reserve_postgres_premium(engine, **args, premium_rupees=5000)
-    bind_postgres_broker_order(
-        engine, **args, broker_order_id="fake-outage-order", security_id="12345")
-    transition_postgres_reservation(
-        engine, **args, expected_state="reserved", next_state="unknown")
+    correlation = _verified_test_claim(engine, args, monkeypatch)
 
     class OfflineBroker:
         def get_fund_limits(self):
@@ -396,7 +328,7 @@ def test_legacy_submission_intent_cannot_mutate_reservation(pg):
 
 
 @pytest.mark.parametrize("scenario", ["partial_fill", "duplicate_order", "invalid_quantity"])
-def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario):
+def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario, monkeypatch):
     from Backend.application.options.dhan_reconciliation_reader import (
         BrokerReconciliationUnavailable,
     )
@@ -405,18 +337,16 @@ def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario):
     args = dict(broker_account_id=account, actor_id="trader",
                 key=uuid4().hex)
     reserve_postgres_premium(engine, **args, premium_rupees=5000)
-    bind_postgres_broker_order(
-        engine, **args, broker_order_id="fake-order", security_id="12345")
-    transition_postgres_reservation(
-        engine, **args, expected_state="reserved", next_state="unknown")
+    correlation = _verified_test_claim(engine, args, monkeypatch)
 
     class FakeBroker:
         def get_fund_limits(self):
             return {"status": "success", "data": {"dhanClientId": account}}
 
         def get_order_list(self):
-            order = {"orderId": "fake-order", "securityId": "12345",
-                     "orderStatus": "CANCELLED", "filledQty": 1}
+            order = dict(orderId="fake-order", securityId="12345", orderStatus="CANCELLED", filledQty=1,
+                         dhanClientId=account, correlationId=correlation, quantity=100, price=50,
+                         transactionType="BUY", exchangeSegment="NSE_FNO", productType="INTRADAY", orderType="LIMIT")
             if scenario == "invalid_quantity":
                 order["filledQty"] = "0"
             rows = [order, dict(order)] if scenario == "duplicate_order" else [order]
@@ -425,14 +355,17 @@ def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario):
         def get_positions(self):
             return {"status": "success", "data": []}
 
-    error = (PostgresReservationRejected if scenario == "partial_fill"
-             else BrokerReconciliationUnavailable)
+    from Backend.application.options.live_verified_recovery import reconcile_verified
+    broker = FakeBroker()
+    if scenario != "duplicate_order":
+        reconcile_verified(engine, **args, sdk_client=broker, configured_client_id=account)
+    error = (PostgresReservationRejected, BrokerReconciliationUnavailable)
     with pytest.raises(error):
         release_postgres_rejected_order(
             engine, **args, broker_order_id="fake-order", security_id="12345",
             sdk_client=FakeBroker(), configured_client_id=account)
     replay = reserve_postgres_premium(engine, **args, premium_rupees=5000)
-    assert replay["state"] == "unknown"
+    assert replay["state"] == ("unknown" if scenario == "duplicate_order" else "submitted")
     assert replay["replayed"] is True
     with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
         reserve_postgres_premium(
@@ -562,3 +495,22 @@ def _mock_approved_contract(monkeypatch, lot_size):
     monkeypatch.setattr(trusted_master_store, "load_trusted_master",
                         lambda: (rows, digest, today.isoformat()))
     return contract
+
+
+def _verified_test_claim(engine, args, monkeypatch):
+    from Backend.application.options.live_verified_recovery import claim_verified
+    with engine.connect() as conn:
+        premium = conn.execute(text("SELECT premium_rupees FROM option_live_pg_reservations WHERE broker_account_id=:account AND idem_key=:key"), {"account": args["broker_account_id"], "key": args["key"]}).scalar_one()
+    return claim_verified(engine, **args, **_mock_approved_contract(monkeypatch, 100),
+                          quantity=100, limit_price=premium / 100)
+
+
+def test_legacy_binding_and_transition_rejected(pg):
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader", key=uuid4().hex)
+    reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    with pytest.raises(PostgresReservationRejected, match="legacy broker binding disabled"):
+        bind_postgres_broker_order(engine, **args, broker_order_id="fake", security_id="12345")
+    with pytest.raises(PostgresReservationRejected, match="legacy reservation transition disabled"):
+        transition_postgres_reservation(engine, **args, expected_state="reserved", next_state="unknown")
+    assert reserve_postgres_premium(engine, **args, premium_rupees=5000)["state"] == "reserved"
