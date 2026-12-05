@@ -42,7 +42,7 @@ def test_release_and_binding_reject_sqlite():
     args = dict(broker_account_id="account-1", actor_id="trader",
                 key="request-identifier-001", broker_order_id="order-1",
                 security_id="12345")
-    with pytest.raises(PostgresReservationRejected, match="PostgreSQL"):
+    with pytest.raises(PostgresReservationRejected, match="legacy broker binding disabled"):
         bind_postgres_broker_order(engine, **args)
     with pytest.raises(PostgresReservationRejected, match="PostgreSQL"):
         release_postgres_rejected_order(engine, **args, sdk_client=None)
@@ -50,7 +50,7 @@ def test_release_and_binding_reject_sqlite():
 def test_submission_transition_rejects_sqlite():
     from Backend.application.options.live_postgres_reservation import transition_postgres_reservation
     engine = SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
-    with pytest.raises(PostgresReservationRejected, match="PostgreSQL"):
+    with pytest.raises(PostgresReservationRejected, match="legacy reservation transition disabled"):
         transition_postgres_reservation(
             engine, broker_account_id="acct-1", actor_id="trader",
             key="request-identifier-001", expected_state="reserved",
@@ -73,7 +73,7 @@ def test_submission_transition_forbids_unsafe_state_changes(expected, next_state
         def begin(self):
             raise AssertionError("invalid transitions must not access database")
 
-    with pytest.raises(PostgresReservationRejected, match="forbidden"):
+    with pytest.raises(PostgresReservationRejected, match="legacy reservation transition disabled"):
         transition_postgres_reservation(
             Engine(), broker_account_id="acct-1", actor_id="trader",
             key="request-identifier-001", expected_state=expected,
