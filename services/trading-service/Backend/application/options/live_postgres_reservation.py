@@ -105,6 +105,7 @@ def release_postgres_rejected_order(engine, *, broker_account_id, actor_id, key,
     """
     from .dhan_reconciliation_reader import verify_dhan_nonfill
     from .dhan_account_identity import verify_dhan_account_identity
+    from .live_verified_recovery import match_order
 
     if engine.dialect.name != "postgresql":
         raise PostgresReservationRejected("PostgreSQL required")
@@ -118,6 +119,22 @@ def release_postgres_rejected_order(engine, *, broker_account_id, actor_id, key,
                                 actor_id=actor_id, key=key)
         if row.state not in ("submitted", "unknown"):
             raise PostgresReservationRejected("reservation not releasable")
+        fingerprint = connection.execute(text("""
+            SELECT correlation_id,security_id,quantity,limit_price
+            FROM option_live_order_fingerprints WHERE reservation_id=:id
+        """), {"id": row.id}).first()
+        if fingerprint is None or fingerprint.security_id != security_id:
+            raise PostgresReservationRejected("verified submission fingerprint required")
+        try:
+            response = sdk_client.get_order_list()
+        except Exception:
+            raise PostgresReservationRejected("broker order list unavailable") from None
+        identity = match_order(response, account=broker_account_id,
+                               correlation=fingerprint.correlation_id,
+                               security=fingerprint.security_id,
+                               quantity=fingerprint.quantity, price=fingerprint.limit_price)
+        if identity != broker_order_id:
+            raise PostgresReservationRejected("verified broker order mismatch")
         bound = connection.execute(text("""
             SELECT broker_account_id,broker_order_id,security_id
             FROM option_live_pg_order_bindings WHERE reservation_id=:id
