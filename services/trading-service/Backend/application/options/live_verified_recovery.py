@@ -8,35 +8,6 @@ from .live_postgres_reservation import (
 from .dhan_account_identity import verify_dhan_account_identity
 
 
-def _persist_verified_claim(engine, *, broker_account_id, actor_id, key, security_id, quantity, limit_price):
-    if engine.dialect.name != "postgresql":
-        raise Rejected("PostgreSQL required")
-    if any(not isinstance(v, str) or not v.strip() for v in (broker_account_id, actor_id, key)):
-        raise Rejected("invalid identity")
-    if not isinstance(security_id, str) or not security_id.isascii() or not security_id.isdigit() or len(security_id)>20:
-        raise Rejected("invalid security")
-    if type(quantity) is not int or not 1 <= quantity <= 100000:
-        raise Rejected("invalid quantity")
-    price = _amount(limit_price)
-    premium = price * quantity
-    if premium > 5000:
-        raise Rejected("premium cap exceeded")
-    submission = uuid4()
-    correlation = submission.hex[:30]
-    with engine.begin() as db:
-        row = _lock_reservation(db, broker_account_id=broker_account_id, actor_id=actor_id, key=key)
-        if row.state != "reserved":
-            raise Rejected("claim unavailable")
-        reserved = db.execute(text("SELECT premium_rupees FROM option_live_pg_reservations WHERE id=:id"), {"id":row.id}).scalar_one()
-        if reserved != premium:
-            raise Rejected("reservation amount mismatch")
-        if db.execute(text("SELECT reservation_id FROM option_live_pg_order_bindings WHERE reservation_id=:id"), {"id":row.id}).first():
-            raise Rejected("existing binding")
-        db.execute(text("INSERT INTO option_live_submission_intents(reservation_id,submission_id) VALUES(:id,CAST(:uuid AS UUID))"), {"id":row.id,"uuid":str(submission)})
-        db.execute(text("INSERT INTO option_live_order_fingerprints VALUES(:id,:correlation,:security,:quantity,:price)"), {"id":row.id,"correlation":correlation,"security":security_id,"quantity":quantity,"price":price})
-        db.execute(text("UPDATE option_live_pg_reservations SET state='unknown' WHERE id=:id"), {"id":row.id})
-    return correlation
-
 
 def match_order(response, *, account, correlation, security, quantity, price):
     if not isinstance(response, dict) or response.get("status") not in ("success","successful"):
@@ -99,8 +70,7 @@ def claim_verified(engine, *, broker_account_id, actor_id, key,
                           quantity, limit_price):
     """Public internal claim gate: snapshot inputs are loaded from server storage.
 
-    No HTTP exposure or broker submission. The lower-level claim is a
-    persistence primitive, not an authorization boundary.
+    No HTTP exposure or broker submission. Contract validation and persistence share one entry point.
     """
     from datetime import datetime, timedelta, timezone
     from .master_snapshot import verify_master_snapshot_contract
@@ -120,7 +90,32 @@ def claim_verified(engine, *, broker_account_id, actor_id, key,
         raise Rejected("trusted contract verification failed") from None
     if type(quantity) is not int or quantity <= 0 or quantity % contract["lot_size"]:
         raise Rejected("quantity must be a whole option lot")
-    return _persist_verified_claim(engine, broker_account_id=broker_account_id,
-                          actor_id=actor_id, key=key,
-                          security_id=contract["security_id"],
-                          quantity=quantity, limit_price=limit_price)
+    security_id = contract['security_id']
+    if engine.dialect.name != "postgresql":
+        raise Rejected("PostgreSQL required")
+    if any(not isinstance(v, str) or not v.strip() for v in (broker_account_id, actor_id, key)):
+        raise Rejected("invalid identity")
+    if not isinstance(security_id, str) or not security_id.isascii() or not security_id.isdigit() or len(security_id)>20:
+        raise Rejected("invalid security")
+    if type(quantity) is not int or not 1 <= quantity <= 100000:
+        raise Rejected("invalid quantity")
+    price = _amount(limit_price)
+    premium = price * quantity
+    if premium > 5000:
+        raise Rejected("premium cap exceeded")
+    submission = uuid4()
+    correlation = submission.hex[:30]
+    with engine.begin() as db:
+        row = _lock_reservation(db, broker_account_id=broker_account_id, actor_id=actor_id, key=key)
+        if row.state != "reserved":
+            raise Rejected("claim unavailable")
+        reserved = db.execute(text("SELECT premium_rupees FROM option_live_pg_reservations WHERE id=:id"), {"id":row.id}).scalar_one()
+        if reserved != premium:
+            raise Rejected("reservation amount mismatch")
+        if db.execute(text("SELECT reservation_id FROM option_live_pg_order_bindings WHERE reservation_id=:id"), {"id":row.id}).first():
+            raise Rejected("existing binding")
+        db.execute(text("INSERT INTO option_live_submission_intents(reservation_id,submission_id) VALUES(:id,CAST(:uuid AS UUID))"), {"id":row.id,"uuid":str(submission)})
+        db.execute(text("INSERT INTO option_live_order_fingerprints VALUES(:id,:correlation,:security,:quantity,:price)"), {"id":row.id,"correlation":correlation,"security":security_id,"quantity":quantity,"price":price})
+        db.execute(text("UPDATE option_live_pg_reservations SET state='unknown' WHERE id=:id"), {"id":row.id})
+    return correlation
+
