@@ -224,7 +224,7 @@ def test_timeout_broker_missing_order_does_not_release_exposure(pg, monkeypatch)
         def get_positions(self):
             return {"status": "success", "data": []}
 
-    with pytest.raises(PostgresReservationRejected, match="unique broker correlation"):
+    with pytest.raises(BrokerReconciliationUnavailable, match="broker order/position fetch failed"):
         release_postgres_rejected_order(
             engine, **args, broker_order_id="missing-order-1",
             security_id="12345", sdk_client=MissingOrderClient(),
@@ -519,12 +519,14 @@ def test_legacy_binding_and_transition_rejected(pg):
 @pytest.mark.parametrize("scenario", ["zero_fill", "wrong_price", "legacy_missing_fingerprint"])
 def test_verified_release_capital(pg, monkeypatch, scenario):
     from Backend.application.options.live_verified_recovery import reconcile_verified
+    from Backend.application.options.dhan_reconciliation_reader import BrokerReconciliationUnavailable
     engine, account = pg
     args = dict(broker_account_id=account, actor_id="trader", key=uuid4().hex)
     reserve_postgres_premium(engine, **args, premium_rupees=5000)
     correlation = _verified_test_claim(engine, args, monkeypatch)
 
     class Broker:
+        reads = 0
         order = dict(dhanClientId=account, correlationId=correlation,
                      securityId="12345", quantity=100, price=50,
                      transactionType="BUY", exchangeSegment="NSE_FNO",
@@ -535,6 +537,7 @@ def test_verified_release_capital(pg, monkeypatch, scenario):
             return {"status": "success", "data": {"dhanClientId": account}}
 
         def get_order_list(self):
+            self.reads += 1
             return {"status": "success", "data": [dict(self.order)]}
 
         def get_positions(self):
@@ -551,10 +554,13 @@ def test_verified_release_capital(pg, monkeypatch, scenario):
                 {"account": account})
     release_args = dict(args, broker_order_id="verified-release", security_id="12345",
                         sdk_client=broker, configured_client_id=account)
+    broker.reads = 0
     if scenario == "zero_fill":
         assert release_postgres_rejected_order(engine, **release_args)["state"] == "released"
+        assert broker.reads == 1
         with pytest.raises(PostgresReservationRejected):
             release_postgres_rejected_order(engine, **release_args)
+        assert broker.reads == 1
         assert reserve_postgres_premium(engine, broker_account_id=account, actor_id="other",
                                        key=uuid4().hex, premium_rupees=5000)["state"] == "reserved"
     else:
