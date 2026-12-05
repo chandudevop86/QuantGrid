@@ -538,3 +538,38 @@ def test_verified_recovery_restart_and_concurrency(pg, accepted):
         assert broker.calls == int(accepted)
     finally:
         restarted.dispose()
+
+
+def test_verified_claim_survives_actual_process_exit(pg):
+    """Kill the submitting process after durable claim; no broker calls."""
+    import subprocess
+    import sys
+    from Backend.application.options.live_verified_recovery import claim_verified
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader", key=uuid4().hex)
+    reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    child = """
+import os, sys, json
+from sqlalchemy import create_engine
+from Backend.application.options.live_verified_recovery import claim_verified
+engine = create_engine(os.environ["QUANTGRID_TEST_POSTGRES_URL"])
+claim_verified(engine, **json.loads(sys.argv[1]), security_id="12345",
+               quantity=100, limit_price=50)
+os._exit(73)
+"""
+    import json
+    result = subprocess.run([sys.executable, "-c", child, json.dumps(args)],
+                            timeout=30, capture_output=True)
+    assert result.returncode == 73, result.stderr.decode(errors="replace")
+    assert reserve_postgres_premium(engine, **args, premium_rupees=5000)["state"] == "unknown"
+    with pytest.raises(PostgresReservationRejected, match="claim unavailable"):
+        claim_verified(engine, **args, security_id="12345", quantity=100, limit_price=50)
+    with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
+        reserve_postgres_premium(engine, broker_account_id=account,
+            actor_id="other", key=uuid4().hex, premium_rupees=1)
+    with engine.connect() as conn:
+        assert conn.execute(text("""
+            SELECT count(*) FROM option_live_order_fingerprints f
+            JOIN option_live_pg_reservations r ON r.id=f.reservation_id
+            WHERE r.broker_account_id=:account
+        """), {"account": account}).scalar_one() == 1
