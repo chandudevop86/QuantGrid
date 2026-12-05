@@ -45,3 +45,17 @@ def test_master_claim_gate(monkeypatch, side, case):
         with pytest.raises(recovery.Rejected):
             recovery.claim_verified(None, **args)
         claim.assert_not_called()
+
+
+def test_missing_master_never_reaches_persistence(monkeypatch):
+    from Backend.application.options import trusted_master_store
+    def unavailable():
+        raise recovery.Rejected("master unavailable")
+    monkeypatch.setattr(trusted_master_store, "load_trusted_master", unavailable)
+    persist = Mock()
+    monkeypatch.setattr(recovery, "_persist_verified_claim", persist)
+    with pytest.raises(recovery.Rejected, match="master unavailable"):
+        recovery.claim_verified(None, broker_account_id="test", actor_id="actor",
+            key=uuid4().hex, security_id="12345", expiry="2027-01-01",
+            strike=23000, side="CE", lot_size=65, quantity=65, limit_price=50)
+    persist.assert_not_called()
