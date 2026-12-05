@@ -1,0 +1,20 @@
+from decimal import Decimal
+from uuid import uuid4
+import pytest
+from Backend.application.options.live_verified_recovery import match_order, Rejected
+
+
+def test_simulated_timeout_recovery_identity():
+    correlation = uuid4().hex[:30]
+    row = dict(dhanClientId="test-account",correlationId=correlation,securityId="123",quantity=65,
+               price=50,transactionType="BUY",exchangeSegment="NSE_FNO",productType="INTRADAY",
+               orderType="LIMIT",orderId="simulated-order",orderStatus="PENDING")
+    args = dict(account="test-account",correlation=correlation,security="123",quantity=65,price=Decimal("50"))
+    # Broker accepted before the transport failed; recovery reads the order list.
+    assert match_order({"status":"success","data":[row]},**args)=="simulated-order"
+    for rows in ([],[row,row],[dict(row,quantity=130)],[dict(row,dhanClientId="other")],
+                 [dict(row,price=51)],[dict(row,transactionType="SELL")]):
+        with pytest.raises(Rejected):
+            match_order({"status":"success","data":rows},**args)
+    with pytest.raises(Rejected):
+        match_order({"status":"failure"},**args)
