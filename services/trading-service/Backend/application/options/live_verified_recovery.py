@@ -8,7 +8,7 @@ from .live_postgres_reservation import (
 from .dhan_account_identity import verify_dhan_account_identity
 
 
-def claim_verified(engine, *, broker_account_id, actor_id, key, security_id, quantity, limit_price):
+def _persist_verified_claim(engine, *, broker_account_id, actor_id, key, security_id, quantity, limit_price):
     if engine.dialect.name != "postgresql":
         raise Rejected("PostgreSQL required")
     if any(not isinstance(v, str) or not v.strip() for v in (broker_account_id, actor_id, key)):
@@ -94,11 +94,10 @@ def reconcile_verified(engine, *, broker_account_id, actor_id, key, sdk_client, 
         raise Rejected("duplicate binding") from None
 
 
-def claim_master_verified(engine, *, broker_account_id, actor_id, key,
+def claim_verified(engine, *, broker_account_id, actor_id, key,
                           security_id, expiry, strike, side, lot_size,
-                          quantity, limit_price, trusted_rows,
-                          trusted_sha256, snapshot_date):
-    """Internal adapter only: trusted snapshot inputs must be server-owned.
+                          quantity, limit_price):
+    """Public internal claim gate: snapshot inputs are loaded from server storage.
 
     No HTTP exposure or broker submission. The lower-level claim is a
     persistence primitive, not an authorization boundary.
@@ -107,7 +106,10 @@ def claim_master_verified(engine, *, broker_account_id, actor_id, key,
     from .master_snapshot import verify_master_snapshot_contract
     from .contract_master_verification import ContractMasterVerificationError
 
+    from .trusted_master_store import load_trusted_master
+
     today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+    trusted_rows, trusted_sha256, snapshot_date = load_trusted_master()
     try:
         contract = verify_master_snapshot_contract(
             rows=trusted_rows, expected_sha256=trusted_sha256,
@@ -118,7 +120,7 @@ def claim_master_verified(engine, *, broker_account_id, actor_id, key,
         raise Rejected("trusted contract verification failed") from None
     if type(quantity) is not int or quantity <= 0 or quantity % contract["lot_size"]:
         raise Rejected("quantity must be a whole option lot")
-    return claim_verified(engine, broker_account_id=broker_account_id,
+    return _persist_verified_claim(engine, broker_account_id=broker_account_id,
                           actor_id=actor_id, key=key,
                           security_id=contract["security_id"],
                           quantity=quantity, limit_price=limit_price)

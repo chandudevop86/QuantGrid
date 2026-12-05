@@ -477,7 +477,7 @@ def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario):
 
 @pytest.mark.parametrize("accepted", [False, True])
 def test_verified_recovery_restart_and_concurrency(pg, accepted):
-    from Backend.application.options.live_verified_recovery import claim_verified, reconcile_verified
+    from Backend.application.options.live_verified_recovery import _persist_verified_claim as claim_verified, reconcile_verified
     engine, account = pg
     args = dict(broker_account_id=account, actor_id="trader", key=uuid4().hex)
     reserve_postgres_premium(engine, **args, premium_rupees=4998.5)
@@ -544,14 +544,14 @@ def test_verified_claim_survives_actual_process_exit(pg):
     """Kill the submitting process after durable claim; no broker calls."""
     import subprocess
     import sys
-    from Backend.application.options.live_verified_recovery import claim_verified
+    from Backend.application.options.live_verified_recovery import _persist_verified_claim as claim_verified
     engine, account = pg
     args = dict(broker_account_id=account, actor_id="trader", key=uuid4().hex)
     reserve_postgres_premium(engine, **args, premium_rupees=5000)
     child = """
 import os, sys, json
 from sqlalchemy import create_engine
-from Backend.application.options.live_verified_recovery import claim_verified
+from Backend.application.options.live_verified_recovery import _persist_verified_claim as claim_verified
 engine = create_engine(os.environ["QUANTGRID_TEST_POSTGRES_URL"])
 claim_verified(engine, **json.loads(sys.argv[1]), security_id="12345",
                quantity=100, limit_price=50)

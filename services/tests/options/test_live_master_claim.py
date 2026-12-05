@@ -27,18 +27,19 @@ def test_master_claim_gate(monkeypatch, side, case):
     if case == "tampered":
         rows[0]["strike"] = 23100
     claim = Mock(return_value="correlation")
-    monkeypatch.setattr(recovery, "claim_verified", claim)
+    monkeypatch.setattr(recovery, "_persist_verified_claim", claim)
+    from Backend.application.options import trusted_master_store
+    monkeypatch.setattr(trusted_master_store, "load_trusted_master", lambda: (rows, digest, (today - timedelta(days=1)).isoformat() if case == "stale" else today.isoformat()))
     args = dict(broker_account_id="test", actor_id="actor", key="test-key-12345678",
                 security_id="12345", expiry=expiry, strike=23000, side=side,
                 lot_size=75 if case == "wrong_lot" else 65,
                 quantity=66 if case == "fractional_lot" else 65,
-                limit_price=50, trusted_rows=rows, trusted_sha256=digest,
-                snapshot_date=(today - timedelta(days=1)).isoformat() if case == "stale" else today.isoformat())
+                limit_price=50)
     if case == "valid":
-        assert recovery.claim_master_verified(None, **args) == "correlation"
+        assert recovery.claim_verified(None, **args) == "correlation"
         claim.assert_called_once_with(None, broker_account_id="test", actor_id="actor",
             key="test-key-12345678", security_id="12345", quantity=65, limit_price=50)
     else:
         with pytest.raises(recovery.Rejected):
-            recovery.claim_master_verified(None, **args)
+            recovery.claim_verified(None, **args)
         claim.assert_not_called()
