@@ -476,12 +476,13 @@ def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario):
 
 
 @pytest.mark.parametrize("accepted", [False, True])
-def test_verified_recovery_restart_and_concurrency(pg, accepted):
-    from Backend.application.options.live_verified_recovery import _persist_verified_claim as claim_verified, reconcile_verified
+def test_verified_recovery_restart_and_concurrency(pg, accepted, monkeypatch):
+    from Backend.application.options.live_verified_recovery import claim_verified, reconcile_verified
     engine, account = pg
     args = dict(broker_account_id=account, actor_id="trader", key=uuid4().hex)
     reserve_postgres_premium(engine, **args, premium_rupees=4998.5)
-    claim_args = dict(args, security_id="12345", quantity=65, limit_price=76.9)
+    contract = _mock_approved_contract(monkeypatch, 65)
+    claim_args = dict(args, **contract, quantity=65, limit_price=76.9)
     def claim(_):
         try:
             return claim_verified(engine, **claim_args)
@@ -540,30 +541,37 @@ def test_verified_recovery_restart_and_concurrency(pg, accepted):
         restarted.dispose()
 
 
-def test_verified_claim_survives_actual_process_exit(pg):
+def test_verified_claim_survives_actual_process_exit(pg, monkeypatch):
     """Kill the submitting process after durable claim; no broker calls."""
     import subprocess
     import sys
-    from Backend.application.options.live_verified_recovery import _persist_verified_claim as claim_verified
+    from Backend.application.options.live_verified_recovery import claim_verified
     engine, account = pg
     args = dict(broker_account_id=account, actor_id="trader", key=uuid4().hex)
     reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    contract = _mock_approved_contract(monkeypatch, 100)
     child = """
-import os, sys, json
+import os, sys, json, hashlib
+from datetime import datetime, timedelta, timezone
+from Backend.application.options import trusted_master_store
 from sqlalchemy import create_engine
-from Backend.application.options.live_verified_recovery import _persist_verified_claim as claim_verified
+from Backend.application.options.live_verified_recovery import claim_verified
 engine = create_engine(os.environ["QUANTGRID_TEST_POSTGRES_URL"])
-claim_verified(engine, **json.loads(sys.argv[1]), security_id="12345",
-               quantity=100, limit_price=50)
+args = json.loads(sys.argv[1])
+row = dict(security_id=args["security_id"], expiry=args["expiry"], strike=args["strike"], side=args["side"], lot_size=args["lot_size"], underlying="NIFTY", segment="NSE_FNO")
+rows = [row]
+digest = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+trusted_master_store.load_trusted_master = lambda: (rows, digest, datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat())
+claim_verified(engine, **args, quantity=100, limit_price=50)
 os._exit(73)
 """
     import json
-    result = subprocess.run([sys.executable, "-c", child, json.dumps(args)],
+    result = subprocess.run([sys.executable, "-c", child, json.dumps(dict(args, **contract))],
                             timeout=30, capture_output=True)
     assert result.returncode == 73, result.stderr.decode(errors="replace")
     assert reserve_postgres_premium(engine, **args, premium_rupees=5000)["state"] == "unknown"
     with pytest.raises(PostgresReservationRejected, match="claim unavailable"):
-        claim_verified(engine, **args, security_id="12345", quantity=100, limit_price=50)
+        claim_verified(engine, **args, **contract, quantity=100, limit_price=50)
     with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
         reserve_postgres_premium(engine, broker_account_id=account,
             actor_id="other", key=uuid4().hex, premium_rupees=1)
@@ -573,3 +581,19 @@ os._exit(73)
             JOIN option_live_pg_reservations r ON r.id=f.reservation_id
             WHERE r.broker_account_id=:account
         """), {"account": account}).scalar_one() == 1
+
+
+def _mock_approved_contract(monkeypatch, lot_size):
+    import hashlib
+    import json
+    from datetime import datetime, timedelta, timezone
+    from Backend.application.options import trusted_master_store
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+    contract = dict(security_id="12345", expiry=(today + timedelta(days=7)).isoformat(),
+                    strike=23000, side="CE", lot_size=lot_size)
+    rows = [dict(contract, underlying="NIFTY", segment="NSE_FNO")]
+    digest = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"),
+                                      ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+    monkeypatch.setattr(trusted_master_store, "load_trusted_master",
+                        lambda: (rows, digest, today.isoformat()))
+    return contract
