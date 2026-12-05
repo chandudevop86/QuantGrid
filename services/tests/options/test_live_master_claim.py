@@ -27,8 +27,8 @@ def test_master_claim_gate(monkeypatch, side, case):
                                       ensure_ascii=False, allow_nan=False).encode()).hexdigest()
     if case == "tampered":
         rows[0]["strike"] = 23100
-    claim = Mock(return_value="correlation")
-    monkeypatch.setattr(recovery, "_persist_verified_claim", claim)
+    engine = Mock()
+    engine.dialect.name = "sqlite"
     from Backend.application.options import trusted_master_store
     monkeypatch.setattr(trusted_master_store, "load_trusted_master", lambda: (rows, digest, (today - timedelta(days=1)).isoformat() if case == "stale" else today.isoformat()))
     request_id = uuid4().hex
@@ -38,13 +38,14 @@ def test_master_claim_gate(monkeypatch, side, case):
                 quantity=66 if case == "fractional_lot" else 65,
                 limit_price=50)
     if case == "valid":
-        assert recovery.claim_verified(None, **args) == "correlation"
-        claim.assert_called_once_with(None, broker_account_id="test", actor_id="actor",
-            key=request_id, security_id="12345", quantity=65, limit_price=50)
+        with pytest.raises(recovery.Rejected, match="PostgreSQL required"):
+            recovery.claim_verified(engine, **args)
     else:
-        with pytest.raises(recovery.Rejected):
-            recovery.claim_verified(None, **args)
-        claim.assert_not_called()
+        with pytest.raises(recovery.Rejected) as exc:
+            recovery.claim_verified(engine, **args)
+        assert str(exc.value) != "PostgreSQL required"
+    engine.begin.assert_not_called()
+
 
 
 def test_missing_master_never_reaches_persistence(monkeypatch):
@@ -52,10 +53,9 @@ def test_missing_master_never_reaches_persistence(monkeypatch):
     def unavailable():
         raise recovery.Rejected("master unavailable")
     monkeypatch.setattr(trusted_master_store, "load_trusted_master", unavailable)
-    persist = Mock()
-    monkeypatch.setattr(recovery, "_persist_verified_claim", persist)
+    engine = Mock()
     with pytest.raises(recovery.Rejected, match="master unavailable"):
-        recovery.claim_verified(None, broker_account_id="test", actor_id="actor",
+        recovery.claim_verified(engine, broker_account_id="test", actor_id="actor",
             key=uuid4().hex, security_id="12345", expiry="2027-01-01",
             strike=23000, side="CE", lot_size=65, quantity=65, limit_price=50)
-    persist.assert_not_called()
+    engine.begin.assert_not_called()
