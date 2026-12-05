@@ -30,9 +30,8 @@ def load_trusted_master():
             info = os.fstat(directory)
             if info.st_uid != 0 or info.st_mode & 0o022:
                 raise ValueError("unsafe master directory")
-            approval = json.loads(_read(directory, "approval.json", 4096))
-            rows = json.loads(_read(directory, "rows.json", MAX_BYTES))
-            return rows, approval["sha256"], approval["snapshot_date"]
+            bundle = json.loads(_read(directory, "approved.json", MAX_BYTES))
+            return bundle["rows"], bundle["sha256"], bundle["snapshot_date"]
         finally:
             os.close(directory)
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
