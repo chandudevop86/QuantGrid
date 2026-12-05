@@ -36,3 +36,21 @@ def load_trusted_master():
             os.close(directory)
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         raise PostgresReservationRejected("trusted master unavailable") from None
+
+
+def load_approval_public_key():
+    """Read a separately provisioned root-owned raw Ed25519 public key."""
+    try:
+        directory = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            info = os.fstat(directory)
+            if info.st_uid != 0 or info.st_mode & 0o022 or not stat.S_ISDIR(info.st_mode):
+                raise ValueError("unsafe approval key directory")
+            key = _read(directory, "approval-public.key", 32)
+            if len(key) != 32:
+                raise ValueError("invalid approval public key")
+            return key
+        finally:
+            os.close(directory)
+    except (OSError, ValueError, TypeError):
+        raise PostgresReservationRejected("approval public key unavailable") from None
