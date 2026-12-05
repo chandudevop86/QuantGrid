@@ -7,11 +7,12 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from . import trusted_master_store as store
 from .master_snapshot import _canonical_bytes
+from .master_approval_evidence import verify_approval
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
-def approved_bundle(candidate, *, independent_digest, independent_date):
+def approved_bundle(candidate, *, independent_digest, independent_date, signature):
     today = datetime.now(IST).date().isoformat()
     if (not isinstance(candidate, dict) or candidate.get("approved") is not False
             or candidate.get("acquired_date") != today or independent_date != today):
@@ -22,19 +23,21 @@ def approved_bundle(candidate, *, independent_digest, independent_date):
     digest = hashlib.sha256(_canonical_bytes(rows)).hexdigest()
     if digest != independent_digest or digest != candidate.get("candidate_sha256"):
         raise ValueError("independent approval mismatch")
-    payload = json.dumps(dict(rows=rows, sha256=digest, snapshot_date=today),
+    verify_approval(public_key=store.load_approval_public_key(), signature=signature,
+                    digest=digest, snapshot_date=today, as_of=datetime.now(IST).date())
+    payload = json.dumps(dict(rows=rows, sha256=digest, snapshot_date=today, signature=signature.hex()),
                          sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     if len(payload) > store.MAX_BYTES:
         raise ValueError("approved bundle too large")
     return payload
 
 
-def publish_approved(candidate, *, independent_digest, independent_date):
+def publish_approved(candidate, *, independent_digest, independent_date, signature):
     """Only invoke from a privileged operator workflow, never an API request."""
     if os.geteuid() != 0:
         raise PermissionError("root operator required")
     payload = approved_bundle(candidate, independent_digest=independent_digest,
-                              independent_date=independent_date)
+                              independent_date=independent_date, signature=signature)
     directory = os.open(store.ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     temporary = ".candidate-" + uuid4().hex
     created = False
