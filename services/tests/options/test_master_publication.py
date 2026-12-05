@@ -128,3 +128,23 @@ def test_forged_signature_rejected(isolated_store):
     with pytest.raises(ValueError, match="signature"):
         publish_approved(c, independent_digest=digest, independent_date=today,
                          signature=b"\x00" * 64)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("security_id", "99999"),
+    ("underlying", "BANKNIFTY"),
+    ("lot_size", 100),
+    ("expiry", "2099-01-01"),
+    ("strike", 25000),
+    ("side", "PE"),
+])
+def test_signed_bundle_rejects_modified_rows(isolated_store, field, value):
+    c, digest, today = candidate()
+    publish_approved(c, independent_digest=digest, independent_date=today,
+                     signature=sign(digest, today))
+    path = isolated_store.ROOT / "approved.json"
+    bundle = json.loads(path.read_text())
+    bundle["rows"][0][field] = value
+    path.write_text(json.dumps(bundle))
+    with pytest.raises(isolated_store.PostgresReservationRejected):
+        isolated_store.load_trusted_master()
