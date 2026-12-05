@@ -224,7 +224,8 @@ def test_timeout_broker_missing_order_does_not_release_exposure(pg, monkeypatch)
         def get_positions(self):
             return {"status": "success", "data": []}
 
-    with pytest.raises(BrokerReconciliationUnavailable, match="broker order/position fetch failed"):
+    # Unbound claims must fail before any broker order-book read.
+    with pytest.raises(PostgresReservationRejected, match="broker order identity mismatch"):
         release_postgres_rejected_order(
             engine, **args, broker_order_id="missing-order-1",
             security_id="12345", sdk_client=MissingOrderClient(),
