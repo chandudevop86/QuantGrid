@@ -1,5 +1,7 @@
 """Read operator-approved normalized master data; never trust request input."""
 import json
+from datetime import datetime, timedelta, timezone
+from .master_approval_evidence import verify_approval
 import os
 import stat
 from pathlib import Path
@@ -23,7 +25,7 @@ def _read(directory, name, limit):
 
 
 def load_trusted_master():
-    """Approval digest must be independently verified by an operator."""
+    """Reject unsigned or stale master approval evidence."""
     try:
         directory = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
@@ -31,6 +33,10 @@ def load_trusted_master():
             if info.st_uid != 0 or info.st_mode & 0o022:
                 raise ValueError("unsafe master directory")
             bundle = json.loads(_read(directory, "approved.json", MAX_BYTES))
+            key = _read(directory, "approval-public.key", 32)
+            verify_approval(public_key=key, signature=bytes.fromhex(bundle["signature"]),
+                            digest=bundle["sha256"], snapshot_date=bundle["snapshot_date"],
+                            as_of=datetime.now(timezone(timedelta(hours=5, minutes=30))).date())
             return bundle["rows"], bundle["sha256"], bundle["snapshot_date"]
         finally:
             os.close(directory)
