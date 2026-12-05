@@ -374,60 +374,25 @@ def test_reconciliation_outage_retains_exposure_across_restart(pg):
         restarted.dispose()
 
 
-def test_submission_intent_single_concurrent_claim(pg):
+def test_legacy_submission_intent_cannot_mutate_reservation(pg):
     from Backend.application.options.live_submission_intent import claim_submission_intent
     engine, account = pg
     args = dict(broker_account_id=account, actor_id="trader", key=uuid4().hex)
     reserve_postgres_premium(engine, **args, premium_rupees=5000)
 
     def attempt(_):
-        try:
-            return claim_submission_intent(engine, **args)
-        except PostgresReservationRejected:
-            return None
+        with pytest.raises(PostgresReservationRejected, match="legacy submission claim disabled"):
+            claim_submission_intent(engine, **args)
 
     with ThreadPoolExecutor(max_workers=10) as pool:
-        results = list(pool.map(attempt, range(10)))
-    assert sum(result is not None for result in results) == 1
+        list(pool.map(attempt, range(10)))
+    assert reserve_postgres_premium(engine, **args, premium_rupees=5000)["state"] == "reserved"
     with engine.connect() as conn:
         assert conn.execute(text("""
             SELECT count(*) FROM option_live_submission_intents i
             JOIN option_live_pg_reservations r ON r.id=i.reservation_id
             WHERE r.broker_account_id=:account
-        """), {"account": account}).scalar_one() == 1
-
-
-@pytest.mark.parametrize("scenario", ["crash_before_call", "timeout_after_acceptance"])
-def test_submission_intent_survives_simulated_restart(pg, scenario):
-    from Backend.application.options.live_submission_intent import claim_submission_intent
-    engine, account = pg
-    args = dict(broker_account_id=account, actor_id="trader", key=uuid4().hex)
-    reserve_postgres_premium(engine, **args, premium_rupees=5000)
-    claim = claim_submission_intent(engine, **args)
-    simulated_calls = []
-    if scenario == "timeout_after_acceptance":
-        def fake_broker():
-            simulated_calls.append(claim["submission_id"])
-            raise TimeoutError("simulated accepted order with lost response")
-        with pytest.raises(TimeoutError):
-            fake_broker()
-    restarted = create_engine(os.environ["QUANTGRID_TEST_POSTGRES_URL"])
-    try:
-        with pytest.raises(PostgresReservationRejected, match="claim unavailable"):
-            claim_submission_intent(restarted, **args)
-        replay = reserve_postgres_premium(restarted, **args, premium_rupees=5000)
-        assert replay["state"] == "unknown"
-        assert replay["replayed"] is True
-        with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
-            reserve_postgres_premium(restarted, broker_account_id=account,
-                actor_id="other", key=uuid4().hex, premium_rupees=1)
-        with restarted.connect() as conn:
-            assert str(conn.execute(text("""
-                SELECT submission_id FROM option_live_submission_intents WHERE reservation_id=:id
-            """), {"id": claim["reservation_id"]}).scalar_one()) == claim["submission_id"]
-        assert len(simulated_calls) == int(scenario == "timeout_after_acceptance")
-    finally:
-        restarted.dispose()
+        """), {"account": account}).scalar_one() == 0
 
 
 @pytest.mark.parametrize("scenario", ["partial_fill", "duplicate_order", "invalid_quantity"])
