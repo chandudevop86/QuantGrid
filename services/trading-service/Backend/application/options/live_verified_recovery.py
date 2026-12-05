@@ -92,3 +92,33 @@ def reconcile_verified(engine, *, broker_account_id, actor_id, key, sdk_client, 
         return {"state":"submitted","replayed":False}
     except IntegrityError:
         raise Rejected("duplicate binding") from None
+
+
+def claim_master_verified(engine, *, broker_account_id, actor_id, key,
+                          security_id, expiry, strike, side, lot_size,
+                          quantity, limit_price, trusted_rows,
+                          trusted_sha256, snapshot_date):
+    """Internal adapter only: trusted snapshot inputs must be server-owned.
+
+    No HTTP exposure or broker submission. The lower-level claim is a
+    persistence primitive, not an authorization boundary.
+    """
+    from datetime import datetime, timedelta, timezone
+    from .master_snapshot import verify_master_snapshot_contract
+    from .contract_master_verification import ContractMasterVerificationError
+
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+    try:
+        contract = verify_master_snapshot_contract(
+            rows=trusted_rows, expected_sha256=trusted_sha256,
+            snapshot_date=snapshot_date, security_id=security_id,
+            expiry=expiry, strike=strike, side=side, lot_size=lot_size,
+            as_of=today)
+    except ContractMasterVerificationError:
+        raise Rejected("trusted contract verification failed") from None
+    if type(quantity) is not int or quantity <= 0 or quantity % contract["lot_size"]:
+        raise Rejected("quantity must be a whole option lot")
+    return claim_verified(engine, broker_account_id=broker_account_id,
+                          actor_id=actor_id, key=key,
+                          security_id=contract["security_id"],
+                          quantity=quantity, limit_price=limit_price)

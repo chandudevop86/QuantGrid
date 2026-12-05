@@ -1,0 +1,44 @@
+"""Internal contract gate tests; no database or broker calls."""
+import hashlib
+import json
+from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
+
+import pytest
+from Backend.application.options import live_verified_recovery as recovery
+
+
+@pytest.mark.parametrize("side", ["CE", "PE"])
+@pytest.mark.parametrize("case", ["valid", "wrong_lot", "fractional_lot", "stale", "tampered", "wrong_underlying", "expired", "duplicate"])
+def test_master_claim_gate(monkeypatch, side, case):
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+    expiry = (today + timedelta(days=7)).isoformat()
+    rows = [dict(security_id="12345", underlying="NIFTY", segment="NSE_FNO",
+                 expiry=expiry, strike=23000, side=side, lot_size=65)]
+    if case == "wrong_underlying":
+        rows[0]["underlying"] = "BANKNIFTY"
+    if case == "expired":
+        expiry = (today - timedelta(days=1)).isoformat()
+        rows[0]["expiry"] = expiry
+    if case == "duplicate":
+        rows.append(dict(rows[0]))
+    digest = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"),
+                                      ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+    if case == "tampered":
+        rows[0]["strike"] = 23100
+    claim = Mock(return_value="correlation")
+    monkeypatch.setattr(recovery, "claim_verified", claim)
+    args = dict(broker_account_id="test", actor_id="actor", key="test-key-12345678",
+                security_id="12345", expiry=expiry, strike=23000, side=side,
+                lot_size=75 if case == "wrong_lot" else 65,
+                quantity=66 if case == "fractional_lot" else 65,
+                limit_price=50, trusted_rows=rows, trusted_sha256=digest,
+                snapshot_date=(today - timedelta(days=1)).isoformat() if case == "stale" else today.isoformat())
+    if case == "valid":
+        assert recovery.claim_master_verified(None, **args) == "correlation"
+        claim.assert_called_once_with(None, broker_account_id="test", actor_id="actor",
+            key="test-key-12345678", security_id="12345", quantity=65, limit_price=50)
+    else:
+        with pytest.raises(recovery.Rejected):
+            recovery.claim_master_verified(None, **args)
+        claim.assert_not_called()
