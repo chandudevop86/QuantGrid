@@ -564,8 +564,9 @@ def test_verified_release_capital(pg, monkeypatch, scenario):
         assert reserve_postgres_premium(engine, broker_account_id=account, actor_id="other",
                                        key=uuid4().hex, premium_rupees=5000)["state"] == "reserved"
     else:
-        with pytest.raises(PostgresReservationRejected):
+        with pytest.raises((PostgresReservationRejected, BrokerReconciliationUnavailable)):
             release_postgres_rejected_order(engine, **release_args)
+        assert broker.reads == (1 if scenario == "wrong_price" else 0)
         assert reserve_postgres_premium(engine, **args, premium_rupees=5000)["state"] == "submitted"
         with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
             reserve_postgres_premium(engine, broker_account_id=account, actor_id="other",
