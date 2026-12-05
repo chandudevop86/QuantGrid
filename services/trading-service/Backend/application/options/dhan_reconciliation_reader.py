@@ -21,7 +21,7 @@ def _rows(response):
     return rows
 
 
-def verify_dhan_nonfill(*, sdk_client, order_id, security_id, now=None):
+def verify_dhan_nonfill(*, sdk_client, order_id, security_id, now=None, verify_order_response=None):
     """Read broker order book and positions, returning a conservative decision.
 
     Both broker reads must succeed. Missing order IDs, unknown fields, or
@@ -31,7 +31,10 @@ def verify_dhan_nonfill(*, sdk_client, order_id, security_id, now=None):
             or not isinstance(security_id, str) or not security_id.isdigit()):
         raise BrokerReconciliationUnavailable("invalid broker identifiers")
     try:
-        orders = _rows(sdk_client.get_order_list())
+        response = sdk_client.get_order_list()
+        if verify_order_response is not None:
+            verify_order_response(response)
+        orders = _rows(response)
         positions = _rows(sdk_client.get_positions())
     except Exception as exc:
         raise BrokerReconciliationUnavailable("broker order/position fetch failed") from exc
