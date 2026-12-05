@@ -14,7 +14,7 @@ def _read(directory, name, limit):
                  dir_fd=directory)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_nlink != 1:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_nlink not in (0, 1):
             raise ValueError("unsafe master file")
         data = stream.read(limit + 1)
         if len(data) > limit:

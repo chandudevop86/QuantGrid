@@ -38,3 +38,61 @@ def test_nonroot_cannot_publish(monkeypatch):
     c, digest, today = candidate()
     with pytest.raises(PermissionError):
         publish_approved(c, independent_digest=digest, independent_date=today)
+
+
+@pytest.fixture
+def isolated_store(monkeypatch, tmp_path):
+    import os
+    from types import SimpleNamespace
+    from Backend.application.options import trusted_master_store as store
+    # Emulate root ownership only for the isolated test directory and files.
+    # All filesystem operations (including rename and fsync) remain real.
+    original = os.fstat
+    def owned(fd):
+        info = original(fd)
+        return SimpleNamespace(st_uid=0, st_mode=info.st_mode, st_nlink=info.st_nlink)
+    monkeypatch.setattr(os, "fstat", owned)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(store, "ROOT", tmp_path)
+    tmp_path.chmod(0o700)
+    return store
+
+
+def test_concurrent_publication_never_mixes_snapshots(isolated_store):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    a, da, today = candidate()
+    b = dict(a, rows=[{"security_id": "54321", "underlying": "NIFTY"}])
+    db = hashlib.sha256(_canonical_bytes(b["rows"])).hexdigest()
+    b["candidate_sha256"] = db
+    publish_approved(a, independent_digest=da, independent_date=today)
+    barrier = Barrier(5, timeout=10)
+    def writer():
+        barrier.wait()
+        for i in range(40):
+            c, digest = (a, da) if i % 2 else (b, db)
+            publish_approved(c, independent_digest=digest, independent_date=today)
+    def reader():
+        barrier.wait()
+        for _ in range(100):
+            rows, digest, observed = isolated_store.load_trusted_master()
+            assert observed == today
+            assert digest in {da, db}
+            assert hashlib.sha256(_canonical_bytes(rows)).hexdigest() == digest
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        futures = [pool.submit(writer)] + [pool.submit(reader) for _ in range(4)]
+        for future in futures:
+            future.result(timeout=30)
+
+
+def test_failed_replace_preserves_previous_bundle(isolated_store, monkeypatch):
+    import os
+    c, digest, today = candidate()
+    publish_approved(c, independent_digest=digest, independent_date=today)
+    def fail(*args, **kwargs):
+        raise OSError("simulated replace failure")
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError):
+        publish_approved(c, independent_digest=digest, independent_date=today)
+    assert isolated_store.load_trusted_master() == (c["rows"], digest, today)
+    assert sorted(x.name for x in isolated_store.ROOT.iterdir()) == ["approved.json"]
