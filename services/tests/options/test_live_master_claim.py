@@ -1,4 +1,5 @@
 """Internal contract gate tests; no database or broker calls."""
+from uuid import uuid4
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
@@ -30,7 +31,8 @@ def test_master_claim_gate(monkeypatch, side, case):
     monkeypatch.setattr(recovery, "_persist_verified_claim", claim)
     from Backend.application.options import trusted_master_store
     monkeypatch.setattr(trusted_master_store, "load_trusted_master", lambda: (rows, digest, (today - timedelta(days=1)).isoformat() if case == "stale" else today.isoformat()))
-    args = dict(broker_account_id="test", actor_id="actor", key="test-key-12345678",
+    request_id = uuid4().hex
+    args = dict(broker_account_id="test", actor_id="actor", key=request_id,
                 security_id="12345", expiry=expiry, strike=23000, side=side,
                 lot_size=75 if case == "wrong_lot" else 65,
                 quantity=66 if case == "fractional_lot" else 65,
@@ -38,7 +40,7 @@ def test_master_claim_gate(monkeypatch, side, case):
     if case == "valid":
         assert recovery.claim_verified(None, **args) == "correlation"
         claim.assert_called_once_with(None, broker_account_id="test", actor_id="actor",
-            key="test-key-12345678", security_id="12345", quantity=65, limit_price=50)
+            key=request_id, security_id="12345", quantity=65, limit_price=50)
     else:
         with pytest.raises(recovery.Rejected):
             recovery.claim_verified(None, **args)
