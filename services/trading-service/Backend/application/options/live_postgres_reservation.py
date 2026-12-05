@@ -125,16 +125,13 @@ def release_postgres_rejected_order(engine, *, broker_account_id, actor_id, key,
         """), {"id": row.id}).first()
         if fingerprint is None or fingerprint.security_id != security_id:
             raise PostgresReservationRejected("verified submission fingerprint required")
-        try:
-            response = sdk_client.get_order_list()
-        except Exception:
-            raise PostgresReservationRejected("broker order list unavailable") from None
-        identity = match_order(response, account=broker_account_id,
-                               correlation=fingerprint.correlation_id,
-                               security=fingerprint.security_id,
-                               quantity=fingerprint.quantity, price=fingerprint.limit_price)
-        if identity != broker_order_id:
-            raise PostgresReservationRejected("verified broker order mismatch")
+        def verify_response(response):
+            identity = match_order(response, account=broker_account_id,
+                                   correlation=fingerprint.correlation_id,
+                                   security=fingerprint.security_id,
+                                   quantity=fingerprint.quantity, price=fingerprint.limit_price)
+            if identity != broker_order_id:
+                raise PostgresReservationRejected("verified broker order mismatch")
         bound = connection.execute(text("""
             SELECT broker_account_id,broker_order_id,security_id
             FROM option_live_pg_order_bindings WHERE reservation_id=:id
@@ -144,7 +141,8 @@ def release_postgres_rejected_order(engine, *, broker_account_id, actor_id, key,
             raise PostgresReservationRejected("broker order identity mismatch")
         verified = verify_dhan_nonfill(sdk_client=sdk_client,
                                        order_id=broker_order_id,
-                                       security_id=security_id)
+                                       security_id=security_id,
+                                       verify_order_response=verify_response)
         if verified.get("release_eligible") is not True:
             raise PostgresReservationRejected("broker zero-fill not proven")
         updated = connection.execute(text("""
