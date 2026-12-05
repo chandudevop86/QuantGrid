@@ -1,5 +1,7 @@
 """Read operator-approved normalized master data; never trust request input."""
 import json
+import hashlib
+from .master_snapshot import _canonical_bytes
 from datetime import datetime, timedelta, timezone
 from .master_approval_evidence import verify_approval
 import os
@@ -33,6 +35,11 @@ def load_trusted_master():
             if info.st_uid != 0 or info.st_mode & 0o022:
                 raise ValueError("unsafe master directory")
             bundle = json.loads(_read(directory, "approved.json", MAX_BYTES))
+            rows = bundle["rows"]
+            if not isinstance(rows, list) or not rows or not all(isinstance(row, dict) for row in rows):
+                raise ValueError("invalid master rows")
+            if hashlib.sha256(_canonical_bytes(rows)).hexdigest() != bundle["sha256"]:
+                raise ValueError("master rows digest mismatch")
             key = _read(directory, "approval-public.key", 32)
             verify_approval(public_key=key, signature=bytes.fromhex(bundle["signature"]),
                             digest=bundle["sha256"], snapshot_date=bundle["snapshot_date"],
