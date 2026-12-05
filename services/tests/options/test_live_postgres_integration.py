@@ -514,3 +514,53 @@ def test_legacy_binding_and_transition_rejected(pg):
     with pytest.raises(PostgresReservationRejected, match="legacy reservation transition disabled"):
         transition_postgres_reservation(engine, **args, expected_state="reserved", next_state="unknown")
     assert reserve_postgres_premium(engine, **args, premium_rupees=5000)["state"] == "reserved"
+
+
+@pytest.mark.parametrize("scenario", ["zero_fill", "wrong_price", "legacy_missing_fingerprint"])
+def test_verified_release_capital(pg, monkeypatch, scenario):
+    from Backend.application.options.live_verified_recovery import reconcile_verified
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader", key=uuid4().hex)
+    reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    correlation = _verified_test_claim(engine, args, monkeypatch)
+
+    class Broker:
+        order = dict(dhanClientId=account, correlationId=correlation,
+                     securityId="12345", quantity=100, price=50,
+                     transactionType="BUY", exchangeSegment="NSE_FNO",
+                     productType="INTRADAY", orderType="LIMIT",
+                     orderId="verified-release", orderStatus="CANCELLED", filledQty=0)
+
+        def get_fund_limits(self):
+            return {"status": "success", "data": {"dhanClientId": account}}
+
+        def get_order_list(self):
+            return {"status": "success", "data": [dict(self.order)]}
+
+        def get_positions(self):
+            return {"status": "success", "data": []}
+
+    broker = Broker()
+    reconcile_verified(engine, **args, sdk_client=broker, configured_client_id=account)
+    if scenario == "wrong_price":
+        broker.order["price"] = 51
+    elif scenario == "legacy_missing_fingerprint":
+        with engine.begin() as conn:
+            conn.execute(text("""DELETE FROM option_live_order_fingerprints WHERE reservation_id IN
+                (SELECT id FROM option_live_pg_reservations WHERE broker_account_id=:account)"""),
+                {"account": account})
+    release_args = dict(args, broker_order_id="verified-release", security_id="12345",
+                        sdk_client=broker, configured_client_id=account)
+    if scenario == "zero_fill":
+        assert release_postgres_rejected_order(engine, **release_args)["state"] == "released"
+        with pytest.raises(PostgresReservationRejected):
+            release_postgres_rejected_order(engine, **release_args)
+        assert reserve_postgres_premium(engine, broker_account_id=account, actor_id="other",
+                                       key=uuid4().hex, premium_rupees=5000)["state"] == "reserved"
+    else:
+        with pytest.raises(PostgresReservationRejected):
+            release_postgres_rejected_order(engine, **release_args)
+        assert reserve_postgres_premium(engine, **args, premium_rupees=5000)["state"] == "submitted"
+        with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
+            reserve_postgres_premium(engine, broker_account_id=account, actor_id="other",
+                                     key=uuid4().hex, premium_rupees=1)
