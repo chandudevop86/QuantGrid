@@ -12,10 +12,6 @@ PUBLIC = KEY.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
 def sign(digest, day):
     return KEY.sign(approval_message(digest, day))
 
-@pytest.fixture(autouse=True)
-def approval_key(monkeypatch):
-    from Backend.application.options import trusted_master_store as store
-    monkeypatch.setattr(store, 'load_approval_public_key', lambda: PUBLIC)
 
 from Backend.application.options.master_publication import approved_bundle, publish_approved
 from Backend.application.options.master_snapshot import _canonical_bytes
@@ -28,7 +24,7 @@ def candidate():
     return dict(rows=rows, candidate_sha256=digest, acquired_date=today, approved=False), digest, today
 
 
-def test_approved_bundle_matches_independent_digest():
+def test_approved_bundle_matches_independent_digest(isolated_store):
     c, digest, today = candidate()
     assert json.loads(approved_bundle(c, independent_digest=digest, independent_date=today, signature=sign(digest, today)))["sha256"] == digest
 
@@ -64,9 +60,8 @@ def isolated_store(monkeypatch, tmp_path):
     original = os.fstat
     def owned(fd):
         info = original(fd)
-        values = list(info)
-        values[4] = 0  # st_uid; preserve all other stat fields
-        return os.stat_result(values)
+        from types import SimpleNamespace
+        return SimpleNamespace(st_uid=0, st_mode=info.st_mode, st_size=info.st_size)
     monkeypatch.setattr(os, "fstat", owned)
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     monkeypatch.setattr(store, "ROOT", tmp_path)
