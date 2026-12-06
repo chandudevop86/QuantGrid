@@ -47,7 +47,7 @@ export default function TradingSafetyPanel() {
   const checks = data.trading?.live?.technical_checks;
   const auth = data.trading?.live?.authorization_checks;
   const states = data.options?.states;
-  return <section className="dashboard-section" aria-label="Trading safety readiness">
+  return <section className="dashboard-section qg-safety-panel" aria-label="Trading safety readiness">
     <div className="section-header"><div><h2>Trading safety</h2><p>Read-only evidence · live trading unavailable from this panel</p></div></div>
     {loading && <p role="status">Checking server readiness…</p>}
     {!loading && (!data.broker || !data.trading || (privileged && !data.options)) && <p role="alert">Some readiness evidence is unavailable.</p>}
@@ -62,10 +62,10 @@ export default function TradingSafetyPanel() {
     </div>
     {!privileged && <p>Account-wide reservation evidence is restricted to administrators and operations.</p>}
     <p>Reservation capacity is not broker cash or authorization to trade.</p>
-    <h3>Reservation states (not broker order status)</h3>
+    <details><summary>Reservation states (not broker order status)</summary>
     {states ? <ul>{Object.entries(states).map(([state, count]) => <li key={state}>{state}: {count}</li>)}</ul> : <p>Unavailable</p>}
-    <h3>Server readiness checks</h3>
+    </details><details><summary>Server readiness checks</summary>
     <ul>{Object.entries({...checks, ...auth}).map(([key, value]) => <li key={key}>{key.replaceAll("_", " ")}: {evidenceLabel(value)}</li>)}</ul>
-    <button type="button" disabled>Live trading unavailable</button>
+    </details><button type="button" disabled>Live trading unavailable</button>
   </section>;
 }
