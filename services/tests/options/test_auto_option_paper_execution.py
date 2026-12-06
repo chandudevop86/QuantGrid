@@ -205,3 +205,21 @@ def test_failed_square_off_is_retried_for_active_contract(execution, monkeypatch
     monkeypatch.setattr(service, "contract_quotes", lambda ids: {value: {**execution.quote, "security_id": value} for value in ids})
     recovered = service.monitor_option_positions()
     assert recovered["closed"][0]["exit_reason"] == "overdue_square_off"
+
+
+@pytest.mark.parametrize("direction", ["BUY", "SELL"])
+def test_stop_loss_gap_uses_actual_bid_and_closes_once(execution, direction):
+    execution.signal.side = direction
+    service.execute_option_paper(execution.signal, capital=100000, risk_pct=1, rr_ratio=2)
+    execution.quote.update(bid=35.0, ask=36.0)
+    result = service.monitor_option_positions()
+    assert len(result["closed"]) == 1
+    closed = result["closed"][0]
+    assert closed["exit_reason"] == "stop_loss_hit"
+    assert closed["exit_price"] == 35
+    assert closed["gross_pnl"] == -975
+    assert closed["pnl"] == round(-975 - closed["total_costs"], 2)
+    assert service.monitor_option_positions()["closed"] == []
+    rows = list_option_positions(execution.path)
+    assert len(rows) == 1
+    assert rows[0]["status"] == "closed"
