@@ -61,12 +61,11 @@ def test_option_readiness_route_role_authorization(monkeypatch, current_modules)
     from types import SimpleNamespace
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient
-    from fastapi.routing import APIRoute
 
     app = FastAPI()
     app.include_router(broker_api.router, prefix="/broker")
-    route = next(r for r in app.routes if isinstance(r, APIRoute) and r.path == "/broker/readiness/options")
-    current_user = route.dependant.dependencies[0].dependencies[0].call
+    # Override authentication only; keep the actual role gate and HTTP routing.
+    current_user = broker_api.current_user
     monkeypatch.setattr(master_readiness, "readiness", lambda: {"ok": False})
     monkeypatch.setattr(dhan_status, "dhan_credentials", lambda: {"client_id": None})
     with TestClient(app) as client:
