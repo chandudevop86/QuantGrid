@@ -44,8 +44,12 @@ def verify_dhan_nonfill(*, sdk_client, order_id, security_id, now=None, verify_o
     order = matching[0]
     try:
         filled = order.get("filledQty")
-        if type(filled) is not int:
+        if type(filled) is not int or filled < 0:
             raise ValueError("filled quantity not verified")
+        # Do not authorize release using an unverified alternate schema.
+        if "filled_qty" in order and (type(order["filled_qty"]) is not int
+                                      or order["filled_qty"] != filled):
+            raise ValueError("conflicting filled quantity fields")
         normalized_order = {
             "order_id": str(order["orderId"]),
             "security_id": str(order["securityId"]),
