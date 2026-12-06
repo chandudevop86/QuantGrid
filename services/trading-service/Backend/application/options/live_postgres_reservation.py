@@ -152,6 +152,12 @@ def release_postgres_rejected_order(engine, *, broker_account_id, actor_id, key,
                                        verify_order_response=verify_response)
         if verified.get("release_eligible") is not True:
             raise PostgresReservationRejected("broker zero-fill not proven")
+        if not connection.execute(text("""
+            SELECT 1 FROM option_live_submission_intents WHERE reservation_id=:id
+            AND (created_at AT TIME ZONE 'Asia/Kolkata')::date =
+                (clock_timestamp() AT TIME ZONE 'Asia/Kolkata')::date
+        """), {"id": row.id}).first():
+            raise PostgresReservationRejected("cross-day release requires historical broker evidence")
         updated = connection.execute(text("""
             UPDATE option_live_pg_reservations SET state='released'
             WHERE id=:id AND state IN ('submitted','unknown') RETURNING id
