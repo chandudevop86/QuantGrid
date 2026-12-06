@@ -54,12 +54,12 @@ def test_nonroot_cannot_publish(monkeypatch):
 @pytest.fixture
 def isolated_store(monkeypatch, tmp_path):
     import os
-    from Backend.application.options import trusted_master_store as store
+    store = publish_approved.__globals__["store"]
     # Emulate root ownership only for the isolated test directory and files.
     # All filesystem operations (including rename and fsync) remain real.
     original = os.fstat
     # Patch only the modules under test, not process-wide os.fstat.
-    from Backend.application.options import master_publication as publication
+    publication_globals = publish_approved.__globals__
     class RootOwnedStat:
         def __init__(self, info):
             self._info = info
@@ -79,7 +79,7 @@ def isolated_store(monkeypatch, tmp_path):
             return 0
 
     monkeypatch.setattr(store, "os", TestOS())
-    monkeypatch.setattr(publication, "os", TestOS())
+    monkeypatch.setitem(publication_globals, "os", TestOS())
     monkeypatch.setattr(store, "ROOT", tmp_path)
     tmp_path.chmod(0o700)
     (tmp_path / 'approval-public.key').write_bytes(PUBLIC)
