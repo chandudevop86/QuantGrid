@@ -455,3 +455,14 @@ body, button, input, select, textarea { -webkit-font-smoothing: antialiased; }
  .qg-workspace-v3 .qg-safety-panel .metric-grid,
  .qg-workspace-v3 .option-buyer-panel .metric-grid { grid-template-columns:minmax(0,1fr) !important; }
 }
+
+
+/* Mobile safety evidence must remain readable at narrow widths and zoom. */
+@media (max-width: 760px) {
+ .qg-workspace-v3 .qg-safety-panel { min-width:0; max-width:100%; box-sizing:border-box; }
+ .qg-workspace-v3 .qg-safety-panel :is(p,li,strong,small) { overflow-wrap:anywhere; }
+ .qg-workspace-v3 .qg-safety-panel summary { min-height:44px; box-sizing:border-box; }
+ .qg-workspace-v3 .qg-safety-panel button { min-height:44px; max-width:100%; white-space:normal; }
+ .qg-workspace-v3 .positions-page .position-exit-modal { max-height:85vh; max-height:85dvh; overscroll-behavior:contain; }
+ .qg-workspace-v3 .positions-page .position-exit-modal button { min-height:44px; max-width:100%; white-space:normal; }
+}
