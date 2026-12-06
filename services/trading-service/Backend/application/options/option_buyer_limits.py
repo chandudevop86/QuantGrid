@@ -20,12 +20,14 @@ def check_live_budget(*, ask: float, lot_size: int, lots: int,
     values = (ask, existing_open_premium_rupees, pending_reserved_premium_rupees)
     if not all(type(v) in (int, float) and isfinite(v) and v >= 0 for v in values):
         reasons.append("invalid_exposure_or_quote")
+    if type(ask) in (int, float) and ask == 0:
+        reasons.append("invalid_exposure_or_quote")
     if type(lot_size) is not int or lot_size <= 0 or type(lots) is not int or not 1 <= lots <= limits.live_max_lots_per_order:
         reasons.append("invalid_lot_size_or_count")
     projected = None
     if not reasons:
         projected = ask * lot_size * lots + existing_open_premium_rupees + pending_reserved_premium_rupees
-        if projected > limits.live_max_total_exposure_rupees:
+        if not isfinite(projected) or projected > min(5000.0, limits.live_max_total_exposure_rupees):
             reasons.append("live_exposure_cap_exceeded")
     if not limits.live_enabled:
         reasons.append("live_execution_disabled")
