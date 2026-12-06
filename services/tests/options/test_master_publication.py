@@ -58,10 +58,14 @@ def isolated_store(monkeypatch, tmp_path):
     # Emulate root ownership only for the isolated test directory and files.
     # All filesystem operations (including rename and fsync) remain real.
     original = os.fstat
+    root = tmp_path.resolve()
     def owned(fd):
         info = original(fd)
+        # Resolve procfs paths, including an unlinked file held by a reader.
         target = os.readlink(f"/proc/self/fd/{fd}")
-        if target == str(tmp_path) or target.startswith(str(tmp_path) + "/"):
+        target = target.removesuffix(" (deleted)")
+        resolved = os.path.realpath(target)
+        if resolved == str(root) or resolved.startswith(str(root) + "/"):
             fields = list(info)
             fields[4] = 0
             return os.stat_result(fields)
