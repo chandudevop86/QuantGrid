@@ -103,6 +103,7 @@ def release_postgres_rejected_order(engine, *, broker_account_id, actor_id, key,
     credentials, never from HTTP request parameters or user-provided snapshots.
     Missing identity fails closed; this function never submits broker orders.
     """
+    from .live_verified_recovery import match_order
     from .dhan_reconciliation_reader import verify_dhan_nonfill
     from .dhan_account_identity import verify_dhan_account_identity
     from .live_verified_recovery import match_order
@@ -139,6 +140,21 @@ def release_postgres_rejected_order(engine, *, broker_account_id, actor_id, key,
         if (bound is None or (bound.broker_account_id, bound.broker_order_id,
                 bound.security_id) != (broker_account_id, broker_order_id, security_id)):
             raise PostgresReservationRejected("broker order identity mismatch")
+        fp = connection.execute(text("""
+            SELECT correlation_id,security_id,quantity,limit_price
+            FROM option_live_order_fingerprints WHERE reservation_id=:id
+        """), {"id": row.id}).first()
+        if fp is None or fp.security_id != security_id:
+            raise PostgresReservationRejected("verified fingerprint required for release")
+        try:
+            response = sdk_client.get_order_list()
+        except Exception:
+            raise PostgresReservationRejected("broker order list unavailable") from None
+        matched = match_order(response, account=broker_account_id,
+                              correlation=fp.correlation_id, security=fp.security_id,
+                              quantity=fp.quantity, price=fp.limit_price)
+        if matched != broker_order_id:
+            raise PostgresReservationRejected("verified broker order mismatch")
         verified = verify_dhan_nonfill(sdk_client=sdk_client,
                                        order_id=broker_order_id,
                                        security_id=security_id,
