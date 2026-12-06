@@ -58,20 +58,28 @@ def isolated_store(monkeypatch, tmp_path):
     # Emulate root ownership only for the isolated test directory and files.
     # All filesystem operations (including rename and fsync) remain real.
     original = os.fstat
-    root = tmp_path.resolve()
-    def owned(fd):
-        info = original(fd)
-        # Resolve procfs paths, including an unlinked file held by a reader.
-        target = os.readlink(f"/proc/self/fd/{fd}")
-        target = target.removesuffix(" (deleted)")
-        resolved = os.path.realpath(target)
-        if resolved == str(root) or resolved.startswith(str(root) + "/"):
-            fields = list(info)
-            fields[4] = 0
-            return os.stat_result(fields)
-        return info
-    monkeypatch.setattr(os, "fstat", owned)
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    # Patch only the modules under test, not process-wide os.fstat.
+    from Backend.application.options import master_publication as publication
+    class RootOwnedStat:
+        def __init__(self, info):
+            self._info = info
+            self.st_uid = 0
+
+        def __getattr__(self, name):
+            return getattr(self._info, name)
+
+    class TestOS:
+        def __getattr__(self, name):
+            return getattr(os, name)
+
+        def fstat(self, fd):
+            return RootOwnedStat(original(fd))
+
+        def geteuid(self):
+            return 0
+
+    monkeypatch.setattr(store, "os", TestOS())
+    monkeypatch.setattr(publication, "os", TestOS())
     monkeypatch.setattr(store, "ROOT", tmp_path)
     tmp_path.chmod(0o700)
     (tmp_path / 'approval-public.key').write_bytes(PUBLIC)
