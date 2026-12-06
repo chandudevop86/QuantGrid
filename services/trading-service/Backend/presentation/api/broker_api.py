@@ -447,6 +447,45 @@ def trading_readiness(_role: str = Depends(require_roles("admin", "developer", "
     return _trading_readiness(get_settings())
 
 
+
+@router.get("/readiness/options")
+def option_safety_readiness(_role: str = Depends(require_roles("admin", "ops"))):
+    """Read-only account-wide reservation evidence for privileged operators."""
+    from Backend.application.options.master_readiness import readiness
+    from Backend.application.options.option_buyer_limits import OptionBuyerLimits
+    from Backend.infrastructure.broker.dhan_status import dhan_credentials
+    from math import isfinite
+
+    cap = OptionBuyerLimits().live_max_total_exposure_rupees
+    result = {"live_enabled": False, "cap": cap, "reserved": None,
+              "remaining": None, "states": None, "master": readiness()}
+    account = dhan_credentials()["client_id"]
+    if not account:
+        return result
+    try:
+        with SessionLocal() as db:
+            if db.get_bind().dialect.name != "postgresql":
+                return result
+            rows = db.execute(text("""
+                SELECT r.state, COUNT(r.id), COALESCE(SUM(r.premium_rupees), 0)
+                FROM option_live_account_locks a
+                LEFT JOIN option_live_pg_reservations r
+                    ON r.broker_account_id = a.broker_account_id
+                WHERE a.broker_account_id = :account
+                GROUP BY r.state
+            """), {"account": account}).all()
+            if not rows:
+                return result
+            states = {str(row[0]): int(row[1]) for row in rows if row[0] is not None}
+            reserved = sum(float(row[2]) for row in rows if row[0] != "released")
+            if not isfinite(reserved) or reserved < 0:
+                return result
+            result.update(reserved=reserved, remaining=max(0, cap-reserved), states=states)
+    except Exception:
+        return result
+    return result
+
+
 @router.get("/capabilities")
 def broker_capability_status(_role: str = Depends(require_roles("admin", "developer", "trader", "ops"))):
     settings = get_settings()
