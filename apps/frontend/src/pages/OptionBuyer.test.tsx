@@ -58,7 +58,7 @@ describe("NIFTY option buyer", () => {
   });
 
   it("submits the verified paper contract with a stable request key", async () => {
-    const leg = {security_id:"123",bid:{price:49},ask:{price:50},oi:10000,greeks:{delta:-0.5}};
+    const leg = {security_id:"123",bid:{price:49},ask:{price:50},oi:10000,greeks:{delta:-0.5},quote_timestamp:new Date().toISOString()};
     vi.mocked(api.optionBuyerPreview).mockResolvedValue({strike:25000,side:"PE",security_id:"123",expiry:"2099-12-31",lot_size:65,
       quote:{bid:49,ask:50},quote_timestamp:new Date().toISOString(),paper_order_enabled:true});
     vi.mocked(api.optionBuyerPaperOrder).mockResolvedValue({option_order_id:7,order:{quantity:65,price:50}});
