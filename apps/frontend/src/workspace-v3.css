@@ -331,3 +331,20 @@ body, button, input, select, textarea { -webkit-font-smoothing: antialiased; }
   .qg-safety-panel .metric-card strong { font-size: 15px; }
 }
 @media (max-width: 360px) { .qg-safety-panel .metric-grid { grid-template-columns: minmax(0,1fr); } }
+
+/* Option ticket: distinguish direction selection without implying a signal. */
+.qg-workspace-v3 .option-buyer-panel { background: #101925; border: 1px solid #344459; padding: clamp(12px,2vw,24px); }
+.option-buyer-panel .option-buyer-direction { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:16px 0; }
+.option-buyer-panel .option-buyer-side { min-height:44px; border:1px solid #46546a; border-radius:8px; background:#182433; color:#dbe8f5; font-weight:750; }
+.option-buyer-panel .option-buyer-side[aria-pressed="true"] { border-color:#79e8df; background:#18353c; color:#b9fff6; box-shadow:inset 0 -3px #79e8df; }
+.option-buyer-panel .option-buyer-side:disabled { opacity:.65; cursor:not-allowed; }
+.option-buyer-panel .option-buyer-field { display:grid; gap:8px; margin:14px 0; }
+.option-buyer-panel .option-buyer-field :is(input,select) { min-height:44px; width:100%; max-width:100%; box-sizing:border-box; }
+.option-buyer-panel .metric-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); gap:10px; }
+.option-buyer-panel .metric-card { padding:12px; min-width:0; }
+.option-buyer-panel :is(.option-buyer-screening,.option-buyer-execution) { padding:12px; border:1px solid #344459; border-radius:8px; color:#c6d9eb; background:#151e2b; overflow-wrap:anywhere; }
+@media(max-width:640px) {
+ .option-buyer-panel .metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .option-buyer-panel button { min-height:44px; }
+}
+@media(max-width:360px) { .option-buyer-panel .metric-grid { grid-template-columns:minmax(0,1fr); } }
