@@ -1,3 +1,5 @@
+import type { CSSProperties } from "react";
+
 export type Candle = {
   symbol?: string;
   timestamp: string;
@@ -55,8 +57,9 @@ export default function CandleChart({ candles }: CandleChartProps) {
           const closeY = yFor(candle.close);
           const bodyTop = Math.min(openY, closeY);
           const bodyHeight = Math.abs(openY - closeY);
-          const time = new Date(candle.timestamp).toLocaleTimeString([], {
+          const time = new Date(candle.timestamp).toLocaleTimeString("en-GB", {
             timeZone: "Asia/Kolkata",
+            hourCycle: "h23",
             hour: "2-digit",
             minute: "2-digit",
           });
@@ -85,4 +88,3 @@ export default function CandleChart({ candles }: CandleChartProps) {
     </div>
   );
 }
-import type { CSSProperties } from "react";
