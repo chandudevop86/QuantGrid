@@ -119,6 +119,13 @@ def release_postgres_rejected_order(engine, *, broker_account_id, actor_id, key,
                                 actor_id=actor_id, key=key)
         if row.state not in ("submitted", "unknown"):
             raise PostgresReservationRejected("reservation not releasable")
+        if not connection.execute(text("""
+            SELECT 1 FROM option_live_submission_intents
+            WHERE reservation_id=:id AND
+                (created_at AT TIME ZONE 'Asia/Kolkata')::date =
+                (clock_timestamp() AT TIME ZONE 'Asia/Kolkata')::date
+        """), {"id":row.id}).first():
+            raise PostgresReservationRejected("cross-day release requires historical broker evidence")
         fingerprint = connection.execute(text("""
             SELECT correlation_id,security_id,quantity,limit_price
             FROM option_live_order_fingerprints WHERE reservation_id=:id
