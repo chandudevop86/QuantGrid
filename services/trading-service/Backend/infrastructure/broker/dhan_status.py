@@ -134,12 +134,21 @@ def check_dhan_profile(timeout: float = 8.0) -> dict[str, Any]:
             client_id=client_id,
         )
 
+    if not isinstance(payload, dict) or payload.get("dhanClientId") != client_id:
+        return _base_status(
+            connected=False,
+            authenticated=False,
+            error="account_identity_unverified",
+            message="Dhan profile did not verify the configured account identity.",
+            client_id=client_id,
+        )
+
     status = _base_status(
         connected=True,
         authenticated=True,
         error=None,
         message="Dhan credentials are valid. Execution remains paper-only unless live trading is explicitly enabled.",
-        client_id=str(payload.get("dhanClientId") or client_id or ""),
+        client_id=client_id,
     )
     status["account_name"] = payload.get("clientName")
     return status
@@ -154,7 +163,8 @@ def cached_dhan_profile(timeout: float = 3.0, max_age_seconds: float = 30.0) -> 
 
     with _PROFILE_CACHE_LOCK:
         cached = _PROFILE_CACHE["status"]
-        if _PROFILE_CACHE["key"] == cache_key and now < float(_PROFILE_CACHE["expires_at"]):
+        if (_PROFILE_CACHE["key"] == cache_key and now < float(_PROFILE_CACHE["expires_at"])
+                and not _jwt_expired(credentials["access_token"] or "")):
             return dict(cached)
         status = check_dhan_profile(timeout=timeout)
         _PROFILE_CACHE.update(

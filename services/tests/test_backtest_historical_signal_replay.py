@@ -129,3 +129,22 @@ def test_canonical_backtest_selects_current_signal_and_completes_trade():
     assert trade["exit_reason"] == "target"
     assert trade["total_costs"] == 0
     assert result.net_pnl == 1000.0
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_mixed_future_and_stale_signals_cannot_open_trade(reverse):
+    frame = _frame()
+    signals = [
+        _signal(frame.iloc[0]["timestamp"]),
+        _signal(frame.iloc[2]["timestamp"] + timedelta(minutes=1)),
+    ]
+    if reverse:
+        signals.reverse()
+    assert _generate(signals) is None
+
+
+def test_current_signal_not_hidden_by_future_signal():
+    frame = _frame()
+    future = _signal(frame.iloc[2]["timestamp"] + timedelta(minutes=1))
+    current = _signal(frame.iloc[2]["timestamp"])
+    assert _generate([future, current]) is current

@@ -90,6 +90,8 @@ export const api = {
     API.get("/api/health")
       .then((res) => res.data)
       .catch(() => API.get("/health").then((res) => res.data)),
+  tradingSafetyReadiness: () => API.get("/broker/readiness/trading").then((res) => res.data),
+  optionSafetyReadiness: () => API.get("/broker/readiness/options").then((res) => res.data),
   brokerStatus: () => API.get("/broker/status").then((res) => res.data),
   brokerCircuitBreakerStatus: () => API.get("/broker/circuit-breaker/status").then((res) => res.data),
   dhanLogin: (payload: { client_id: string; access_token: string; persist?: boolean }) =>

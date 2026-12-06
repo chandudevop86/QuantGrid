@@ -414,3 +414,39 @@ def test_worker_rolls_back_when_retry_database_update_fails(monkeypatch):
 
     finally:
         engine.dispose()
+
+
+def test_worker_recovers_provider_failure_without_resending_sent_alert(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    engine = create_engine("sqlite:///:memory:")
+    NotificationEntity.__table__.create(bind=engine)
+    attempts = []
+
+    def fake_send(channel, recipient, subject, message):
+        attempts.append(channel)
+        if len(attempts) == 1:
+            raise RuntimeError("Temporary provider outage")
+
+    monkeypatch.setattr(notification_retry, "send_notification_channel", fake_send)
+    try:
+        with Session(engine) as db:
+            record = create_notification(db, channel="telegram", recipient="test-chat",
+                subject="Broker token expired", message="Authentication unavailable")
+            notification_id = record.id
+        with Session(engine) as db:
+            assert asyncio.run(notification_retry.NotificationRetryWorker(db).run())["retry_scheduled"] == 1
+        with Session(engine) as db:
+            record = db.get(NotificationEntity, notification_id)
+            record.next_retry_at = datetime.now(UTC) - timedelta(minutes=1)
+            db.commit()
+        with Session(engine) as db:
+            assert asyncio.run(notification_retry.NotificationRetryWorker(db).run())["succeeded"] == 1
+        with Session(engine) as db:
+            assert asyncio.run(notification_retry.NotificationRetryWorker(db).run())["processed"] == 0
+            record = db.get(NotificationEntity, notification_id)
+            assert record.status == "SENT"
+            assert record.delivered is True
+        assert attempts == ["telegram", "telegram"]
+    finally:
+        engine.dispose()
