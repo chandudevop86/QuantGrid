@@ -4,6 +4,7 @@ Caller supplies an authenticated server-side SDK client; never accept client
 snapshots. This module never places, modifies or cancels orders.
 """
 from datetime import datetime, timezone
+from time import monotonic
 
 from .live_broker_reconciliation import can_release_live_reservation
 
@@ -30,6 +31,8 @@ def verify_dhan_nonfill(*, sdk_client, order_id, security_id, now=None, verify_o
     if (not isinstance(order_id, str) or not order_id.strip()
             or not isinstance(security_id, str) or not security_id.isdigit()):
         raise BrokerReconciliationUnavailable("invalid broker identifiers")
+    started = monotonic()
+    fetched_at = datetime.now(timezone.utc).isoformat()
     try:
         response = sdk_client.get_order_list()
         if verify_order_response is not None:
@@ -68,7 +71,8 @@ def verify_dhan_nonfill(*, sdk_client, order_id, security_id, now=None, verify_o
             })
     except (KeyError, TypeError, ValueError) as exc:
         raise BrokerReconciliationUnavailable("broker schema unverified") from exc
-    fetched_at = datetime.now(timezone.utc).isoformat()
+    if monotonic() - started > 15:
+        raise BrokerReconciliationUnavailable("broker evidence acquisition exceeded freshness window")
     return {
         "release_eligible": can_release_live_reservation(
             expected_order_id=order_id, expected_security_id=security_id,
