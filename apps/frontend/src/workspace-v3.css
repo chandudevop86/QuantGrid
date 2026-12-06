@@ -429,3 +429,29 @@ body, button, input, select, textarea { -webkit-font-smoothing: antialiased; }
  .qg-workspace-v3 .strategy-signal-card { padding:12px; }
  .qg-workspace-v3 .strategy-signal-card .technical-details summary { min-height:44px; box-sizing:border-box; }
 }
+
+/* V4 mobile: keep safety evidence visible and avoid page-wide table overflow. */
+@media (max-width:760px) {
+ .qg-workspace-v3 .qg-header-actions { flex-wrap:wrap; justify-content:flex-start; row-gap:8px; }
+ .qg-workspace-v3 .qg-header-actions .qg-status-badge { min-height:36px; max-width:100%; overflow-wrap:anywhere; }
+ .qg-workspace-v3 .qg-header-actions .qg-header-button,
+ .qg-workspace-v3 .qg-header-search,
+ .qg-workspace-v3 .qg-menu-button { min-height:44px; min-width:44px; }
+ .qg-workspace-v3 .qg-mode-control button { min-height:44px; }
+ .qg-workspace-v3 .qg-sidebar .nav-link { min-height:44px; }
+ .qg-workspace-v3 .app-content { min-width:0; padding-bottom:calc(24px + env(safe-area-inset-bottom,0px)); }
+ .qg-workspace-v3 .dashboard-page { min-width:0; max-width:100%; }
+ .qg-workspace-v3 .table-wrap { max-width:100%; overflow-x:auto; }
+ .qg-workspace-v3 .section-header { flex-wrap:wrap; gap:10px; }
+ .qg-workspace-v3 .qg-sidebar.sidebar { max-width:calc(100vw - 32px); }
+ .qg-workspace-v3 .qg-safety-panel .metric-grid,
+ .qg-workspace-v3 .option-buyer-panel .metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+}
+@media (max-width:420px) {
+ .qg-workspace-v3 .qg-broker-status { display:flex; }
+ .qg-workspace-v3 .qg-header-actions { justify-content:flex-start; }
+}
+@media (max-width:360px) {
+ .qg-workspace-v3 .qg-safety-panel .metric-grid,
+ .qg-workspace-v3 .option-buyer-panel .metric-grid { grid-template-columns:minmax(0,1fr) !important; }
+}
