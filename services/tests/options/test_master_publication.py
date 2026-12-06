@@ -60,13 +60,18 @@ def isolated_store(monkeypatch, tmp_path):
     original = os.fstat
     def owned(fd):
         info = original(fd)
-        from types import SimpleNamespace
-        return SimpleNamespace(st_uid=0, st_mode=info.st_mode, st_size=info.st_size)
+        target = os.readlink(f"/proc/self/fd/{fd}")
+        if target == str(tmp_path) or target.startswith(str(tmp_path) + "/"):
+            fields = list(info)
+            fields[4] = 0
+            return os.stat_result(fields)
+        return info
     monkeypatch.setattr(os, "fstat", owned)
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     monkeypatch.setattr(store, "ROOT", tmp_path)
     tmp_path.chmod(0o700)
     (tmp_path / 'approval-public.key').write_bytes(PUBLIC)
+    (tmp_path / 'approval-public.key').chmod(0o644)
     return store
 
 
