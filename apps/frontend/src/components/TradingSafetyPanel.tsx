@@ -21,7 +21,20 @@ export function premiumLabel(value: unknown) {
 export default function TradingSafetyPanel() {
   const [data, setData] = useState<Evidence>({});
   const [loading, setLoading] = useState(true);
-  const privileged = ["admin", "ops"].includes(getCurrentRole());
+  const [role, setRole] = useState(getCurrentRole);
+  const privileged = ["admin", "ops"].includes(role);
+  useEffect(() => {
+    const refresh = () => {
+      setData({});
+      setRole(getCurrentRole());
+    };
+    window.addEventListener("quantgrid-role-change", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener("quantgrid-role-change", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -43,10 +56,11 @@ export default function TradingSafetyPanel() {
     }
     void load();
     return () => { active = false; clearTimeout(timer); };
-  }, [privileged]);
+  }, [role, privileged]);
   const checks = data.trading?.live?.technical_checks;
   const auth = data.trading?.live?.authorization_checks;
-  const states = data.options?.states;
+  const options = privileged ? data.options : undefined;
+  const states = options?.states;
   return <section className="dashboard-section qg-safety-panel" aria-label="Trading safety readiness">
     <div className="section-header"><div><h2>Trading safety</h2><p>Read-only evidence · live trading unavailable from this panel</p></div></div>
     {loading && <p role="status">Checking server readiness…</p>}
@@ -54,11 +68,11 @@ export default function TradingSafetyPanel() {
     <div className="metric-grid">
       <div className="metric-card"><span>Broker connection</span><strong>{evidenceLabel(data.broker?.connected)}</strong><small>{data.broker?.error ?? data.broker?.last_checked ?? "Not reported"}</small></div>
       <div className="metric-card"><span>Kill switch clear</span><strong>{evidenceLabel(checks?.kill_switch_clear)}</strong></div>
-      <div className="metric-card"><span>Trusted instrument master</span><strong>{evidenceLabel(data.options?.master?.ok)}</strong><small>{data.options?.master?.reason ?? "Not reported"}</small></div>
+      <div className="metric-card"><span>Trusted instrument master</span><strong>{evidenceLabel(options?.master?.ok)}</strong><small>{options?.master?.reason ?? "Not reported"}</small></div>
       <div className="metric-card"><span>Reconciliation</span><strong>{evidenceLabel(checks?.reconciliation_clean)}</strong></div>
-      <div className="metric-card"><span>Live reservation cap</span><strong>{premiumLabel(data.options?.cap)}</strong></div>
-      <div className="metric-card"><span>Reserved premium</span><strong>{premiumLabel(data.options?.reserved)}</strong></div>
-      <div className="metric-card"><span>Remaining reservation capacity</span><strong>{premiumLabel(data.options?.remaining)}</strong></div>
+      <div className="metric-card"><span>Live reservation cap</span><strong>{premiumLabel(options?.cap)}</strong></div>
+      <div className="metric-card"><span>Reserved premium</span><strong>{premiumLabel(options?.reserved)}</strong></div>
+      <div className="metric-card"><span>Remaining reservation capacity</span><strong>{premiumLabel(options?.remaining)}</strong></div>
     </div>
     {!privileged && <p>Account-wide reservation evidence is restricted to administrators and operations.</p>}
     <p>Reservation capacity is not broker cash or authorization to trade.</p>
