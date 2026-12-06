@@ -79,7 +79,7 @@ export default function TradingSafetyPanel() {
     <details><summary>Reservation states (not broker order status)</summary>
     {states ? <ul>{Object.entries(states).map(([state, count]) => <li key={state}>{state}: {count}</li>)}</ul> : <p>Unavailable</p>}
     </details><details><summary>Server readiness checks</summary>
-    <ul>{Object.entries({...checks, ...auth}).map(([key, value]) => <li key={key}>{key.replaceAll("_", " ")}: {evidenceLabel(value)}</li>)}</ul>
+    <ul>{Object.entries({...checks, ...auth}).map(([key, value]) => <li key={key}>{key.replace(/_/g, " ")}: {evidenceLabel(value)}</li>)}</ul>
     </details><button type="button" disabled>Live trading unavailable</button>
   </section>;
 }
