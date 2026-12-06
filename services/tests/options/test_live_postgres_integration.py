@@ -603,3 +603,48 @@ def test_verified_release_capital(pg, monkeypatch, scenario):
         with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
             reserve_postgres_premium(engine, broker_account_id=account, actor_id="other",
                                      key=uuid4().hex, premium_rupees=1)
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_previous_day_claim_retains_exposure(pg, monkeypatch, bound):
+    from Backend.application.options.live_verified_recovery import reconcile_verified
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader", key=uuid4().hex)
+    reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    correlation = _verified_test_claim(engine, args, monkeypatch)
+
+    class Broker:
+        def get_fund_limits(self):
+            return {"status": "success", "data": {"dhanClientId": account}}
+
+        def get_order_list(self):
+            return {"status": "success", "data": [
+                dict(dhanClientId=account, correlationId=correlation,
+                     securityId="12345", quantity=100, price=50,
+                     transactionType="BUY", exchangeSegment="NSE_FNO",
+                     productType="INTRADAY", orderType="LIMIT",
+                     orderId="previous-day-order", orderStatus="CANCELLED", filledQty=0)]}
+
+        def get_positions(self):
+            return {"status": "success", "data": []}
+
+    broker = Broker()
+    recovery = dict(args, sdk_client=broker, configured_client_id=account)
+    if bound:
+        reconcile_verified(engine, **recovery)
+    with engine.begin() as conn:
+        conn.execute(text("""
+            UPDATE option_live_submission_intents SET created_at=clock_timestamp()-interval '1 day'
+            WHERE reservation_id IN (SELECT id FROM option_live_pg_reservations
+                                      WHERE broker_account_id=:account)
+        """), {"account": account})
+    with pytest.raises(PostgresReservationRejected, match="cross-day recovery"):
+        reconcile_verified(engine, **recovery)
+    with pytest.raises(PostgresReservationRejected, match="cross-day release"):
+        release_postgres_rejected_order(engine, **recovery,
+            broker_order_id="previous-day-order", security_id="12345")
+    assert reserve_postgres_premium(engine, **args, premium_rupees=5000)["state"] == (
+        "submitted" if bound else "unknown")
+    with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
+        reserve_postgres_premium(engine, broker_account_id=account, actor_id="other",
+                                 key=uuid4().hex, premium_rupees=1)
