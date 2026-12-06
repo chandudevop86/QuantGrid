@@ -47,6 +47,13 @@ def reconcile_verified(engine, *, broker_account_id, actor_id, key, sdk_client, 
             row = _lock_reservation(db, broker_account_id=broker_account_id, actor_id=actor_id, key=key)
             if row.state not in ("unknown","submitted"):
                 raise Rejected("recovery unavailable")
+            if not db.execute(text("""
+            SELECT 1 FROM option_live_submission_intents
+            WHERE reservation_id=:id AND
+                (created_at AT TIME ZONE 'Asia/Kolkata')::date =
+                (clock_timestamp() AT TIME ZONE 'Asia/Kolkata')::date
+            """), {"id":row.id}).first():
+                raise Rejected("cross-day recovery requires historical broker evidence")
             fp = db.execute(text("SELECT correlation_id,security_id,quantity,limit_price FROM option_live_order_fingerprints WHERE reservation_id=:id"), {"id":row.id}).first()
             if fp is None:
                 raise Rejected("legacy claim lacks fingerprint")
