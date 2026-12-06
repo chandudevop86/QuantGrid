@@ -1,7 +1,15 @@
 from unittest.mock import MagicMock
-from Backend.presentation.api import broker_api
-from Backend.application.options import master_readiness
-from Backend.infrastructure.broker import dhan_status
+import importlib
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def current_modules(monkeypatch):
+    # Other integration tests deliberately reset Backend modules in sys.modules.
+    # Resolve the active module instances for every test.
+    monkeypatch.setitem(globals(), "broker_api", importlib.import_module("Backend.presentation.api.broker_api"))
+    monkeypatch.setitem(globals(), "master_readiness", importlib.import_module("Backend.application.options.master_readiness"))
+    monkeypatch.setitem(globals(), "dhan_status", importlib.import_module("Backend.infrastructure.broker.dhan_status"))
 
 
 def test_missing_account_never_reports_available_capital(monkeypatch):
@@ -47,10 +55,12 @@ def test_option_readiness_route_role_authorization(monkeypatch):
     from types import SimpleNamespace
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient
-    from Backend.presentation.api.auth import current_user
+    from fastapi.routing import APIRoute
 
     app = FastAPI()
     app.include_router(broker_api.router, prefix="/broker")
+    route = next(r for r in app.routes if isinstance(r, APIRoute) and r.path == "/broker/readiness/options")
+    current_user = route.dependant.dependencies[0].dependencies[0].call
     monkeypatch.setattr(master_readiness, "readiness", lambda: {"ok": False})
     monkeypatch.setattr(dhan_status, "dhan_credentials", lambda: {"client_id": None})
     with TestClient(app) as client:
