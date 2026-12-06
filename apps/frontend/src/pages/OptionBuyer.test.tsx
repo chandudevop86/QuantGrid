@@ -62,7 +62,7 @@ describe("NIFTY option buyer", () => {
     vi.mocked(api.optionBuyerPreview).mockResolvedValue({strike:25000,side:"PE",security_id:"123",expiry:"2099-12-31",lot_size:65,
       quote:{bid:49,ask:50},quote_timestamp:new Date().toISOString(),paper_order_enabled:true});
     vi.mocked(api.optionBuyerPaperOrder).mockResolvedValue({option_order_id:7,order:{quantity:65,price:50}});
-    render(<OptionBuyer spot={25000} rows={[{strike:25000,pe:leg}]} providerReady={true}/>);
+    render(<OptionBuyer spot={25000} rows={[{strike:25000,pe:leg}]} expiry="2099-12-31" providerReady={true}/>);
     expect(screen.getByRole("button",{name:"Paper Buy"})).toBeDisabled();
     fireEvent.click(screen.getByRole("button",{name:"Verify contract with server"}));
     await waitFor(()=>expect(screen.getByRole("button",{name:"Paper Buy"})).toBeEnabled());
