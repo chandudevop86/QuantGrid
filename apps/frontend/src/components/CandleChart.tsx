@@ -13,6 +13,9 @@ type CandleChartProps = {
 };
 
 export default function CandleChart({ candles }: CandleChartProps) {
+  candles = candles.filter(c => [c.open,c.high,c.low,c.close].every(Number.isFinite)
+    && c.high >= Math.max(c.open,c.close) && c.low <= Math.min(c.open,c.close)
+    && Number.isFinite(Date.parse(c.timestamp)));
   if (candles.length === 0) {
     return (
       <div className="empty-state">
@@ -24,7 +27,7 @@ export default function CandleChart({ candles }: CandleChartProps) {
   const prices = candles.flatMap((candle) => [candle.high, candle.low]);
   const minPrice = Math.min(...prices);
   const maxPrice = Math.max(...prices);
-  const priceRange = Math.max(maxPrice - minPrice, 1);
+  const priceRange = Math.max(maxPrice - minPrice, 0.01);
   const candleWidth = candles.length <= 20 ? 18 : candles.length <= 40 ? 12 : candles.length <= 70 ? 8 : 6;
   const candleGap = candles.length <= 20 ? 5 : candles.length <= 50 ? 3 : 2;
   const labelEvery = Math.max(1, Math.ceil(candles.length / 10));
@@ -36,7 +39,7 @@ export default function CandleChart({ candles }: CandleChartProps) {
   const yFor = (price: number) => 6 + ((maxPrice - price) / priceRange) * 82;
 
   return (
-    <div className="candle-chart" role="img" aria-label="NIFTY candlestick chart" style={chartStyle}>
+    <div className="candle-chart" role="img" aria-label="Candlestick chart" style={chartStyle}>
       <div className="price-axis">
         <span>{maxPrice.toFixed(2)}</span>
         <span>{((maxPrice + minPrice) / 2).toFixed(2)}</span>
@@ -51,14 +54,15 @@ export default function CandleChart({ candles }: CandleChartProps) {
           const openY = yFor(candle.open);
           const closeY = yFor(candle.close);
           const bodyTop = Math.min(openY, closeY);
-          const bodyHeight = Math.max(Math.abs(openY - closeY), 4);
+          const bodyHeight = Math.abs(openY - closeY);
           const time = new Date(candle.timestamp).toLocaleTimeString([], {
+            timeZone: "Asia/Kolkata",
             hour: "2-digit",
             minute: "2-digit",
           });
 
           return (
-            <div className="candle-column" key={candle.timestamp} title={`${time} O ${candle.open} H ${candle.high} L ${candle.low} C ${candle.close}`}>
+            <div className="candle-column" key={`${candle.timestamp}-${index}`} title={`${time} O ${candle.open} H ${candle.high} L ${candle.low} C ${candle.close}`}>
               <div
                 className="candle-wick"
                 style={{
