@@ -328,7 +328,7 @@ def test_legacy_submission_intent_cannot_mutate_reservation(pg):
         """), {"account": account}).scalar_one() == 0
 
 
-@pytest.mark.parametrize("scenario", ["partial_fill", "duplicate_order", "invalid_quantity", "negative_fill", "boolean_fill", "missing_fill", "conflicting_fill", "alternate_only"])
+@pytest.mark.parametrize("scenario", ["partial_fill", "duplicate_order", "invalid_quantity", "negative_fill", "boolean_fill", "missing_fill", "conflicting_fill", "alternate_only", "stale_evidence"])
 def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario, monkeypatch):
     from Backend.application.options.dhan_reconciliation_reader import (
         BrokerReconciliationUnavailable,
@@ -350,6 +350,8 @@ def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario, monkeypat
                          transactionType="BUY", exchangeSegment="NSE_FNO", productType="INTRADAY", orderType="LIMIT")
             if scenario == "invalid_quantity":
                 order["filledQty"] = "0"
+            if scenario == "stale_evidence":
+                order["filledQty"] = 0
             if scenario == "negative_fill":
                 order["filledQty"] = -1
             elif scenario == "boolean_fill":
@@ -371,6 +373,10 @@ def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario, monkeypat
     broker = FakeBroker()
     if scenario != "duplicate_order":
         reconcile_verified(engine, **args, sdk_client=broker, configured_client_id=account)
+    if scenario == "stale_evidence":
+        from Backend.application.options import dhan_reconciliation_reader
+        ticks = iter([0, 16])
+        monkeypatch.setattr(dhan_reconciliation_reader, "monotonic", lambda: next(ticks))
     error = (PostgresReservationRejected, BrokerReconciliationUnavailable)
     with pytest.raises(error):
         release_postgres_rejected_order(
