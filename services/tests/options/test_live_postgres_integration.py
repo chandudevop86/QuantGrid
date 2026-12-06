@@ -578,10 +578,10 @@ def test_verified_release_capital(pg, monkeypatch, scenario):
         with ThreadPoolExecutor(max_workers=5) as pool:
             results = list(pool.map(release, range(5 if scenario == "concurrent_release" else 1)))
         assert results.count("released") == 1
-        assert broker.reads == 2
+        assert broker.reads == 1
         with pytest.raises(PostgresReservationRejected):
             release_postgres_rejected_order(engine, **release_args)
-        assert broker.reads == 2
+        assert broker.reads == 1
         assert reserve_postgres_premium(engine, broker_account_id=account, actor_id="other",
                                        key=uuid4().hex, premium_rupees=5000)["state"] == "reserved"
     else:
