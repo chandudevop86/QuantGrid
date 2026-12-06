@@ -1,5 +1,7 @@
 """Limit BUY NIFTY-option recovery foundation. No real submission method."""
 from uuid import uuid4
+from time import monotonic
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from .live_postgres_reservation import (
@@ -38,6 +40,8 @@ def reconcile_verified(engine, *, broker_account_id, actor_id, key, sdk_client, 
         raise Rejected("PostgreSQL required")
     if verify_dhan_account_identity(sdk_client=sdk_client, configured_client_id=configured_client_id)!=broker_account_id:
         raise Rejected("account mismatch")
+    started = monotonic()
+    request_day = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
     try:
         response = sdk_client.get_order_list()
     except Exception:
@@ -57,6 +61,8 @@ def reconcile_verified(engine, *, broker_account_id, actor_id, key, sdk_client, 
             fp = db.execute(text("SELECT correlation_id,security_id,quantity,limit_price FROM option_live_order_fingerprints WHERE reservation_id=:id"), {"id":row.id}).first()
             if fp is None:
                 raise Rejected("legacy claim lacks fingerprint")
+            if monotonic() - started > 15 or datetime.now(timezone(timedelta(hours=5, minutes=30))).date() != request_day:
+                raise Rejected("stale or cross-day broker evidence")
             identity = match_order(response,account=broker_account_id,correlation=fp.correlation_id,security=fp.security_id,quantity=fp.quantity,price=fp.limit_price)
             bound = db.execute(text("SELECT broker_account_id,broker_order_id,security_id FROM option_live_pg_order_bindings WHERE reservation_id=:id"), {"id":row.id}).first()
             if bound:
