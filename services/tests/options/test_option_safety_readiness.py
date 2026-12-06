@@ -3,16 +3,19 @@ import importlib
 import pytest
 
 
-@pytest.fixture(autouse=True)
-def current_modules(monkeypatch):
+@pytest.fixture
+def current_modules():
     # Other integration tests deliberately reset Backend modules in sys.modules.
     # Resolve the active module instances for every test.
-    monkeypatch.setitem(globals(), "broker_api", importlib.import_module("Backend.presentation.api.broker_api"))
-    monkeypatch.setitem(globals(), "master_readiness", importlib.import_module("Backend.application.options.master_readiness"))
-    monkeypatch.setitem(globals(), "dhan_status", importlib.import_module("Backend.infrastructure.broker.dhan_status"))
+    return (
+        importlib.import_module("Backend.presentation.api.broker_api"),
+        importlib.import_module("Backend.application.options.master_readiness"),
+        importlib.import_module("Backend.infrastructure.broker.dhan_status"),
+    )
 
 
-def test_missing_account_never_reports_available_capital(monkeypatch):
+def test_missing_account_never_reports_available_capital(monkeypatch, current_modules):
+    broker_api, master_readiness, dhan_status = current_modules
     monkeypatch.setattr(master_readiness, "readiness", lambda: {"ok": False})
     monkeypatch.setattr(dhan_status, "dhan_credentials", lambda: {"client_id": None})
     result = broker_api.option_safety_readiness("admin")
@@ -22,7 +25,8 @@ def test_missing_account_never_reports_available_capital(monkeypatch):
     assert result["states"] is None
 
 
-def test_database_outage_never_reports_available_capital(monkeypatch):
+def test_database_outage_never_reports_available_capital(monkeypatch, current_modules):
+    broker_api, master_readiness, dhan_status = current_modules
     monkeypatch.setattr(master_readiness, "readiness", lambda: {"ok": True})
     monkeypatch.setattr(dhan_status, "dhan_credentials", lambda: {"client_id": "test"})
     session = MagicMock(side_effect=RuntimeError("offline"))
@@ -34,7 +38,8 @@ def test_database_outage_never_reports_available_capital(monkeypatch):
     assert result["states"] is None
 
 
-def test_reservation_capacity_includes_unknown_exposure(monkeypatch):
+def test_reservation_capacity_includes_unknown_exposure(monkeypatch, current_modules):
+    broker_api, master_readiness, dhan_status = current_modules
     monkeypatch.setattr(master_readiness, "readiness", lambda: {"ok": True})
     monkeypatch.setattr(dhan_status, "dhan_credentials", lambda: {"client_id": "test"})
     session = MagicMock()
@@ -51,7 +56,8 @@ def test_reservation_capacity_includes_unknown_exposure(monkeypatch):
     assert result["live_enabled"] is False
 
 
-def test_option_readiness_route_role_authorization(monkeypatch):
+def test_option_readiness_route_role_authorization(monkeypatch, current_modules):
+    broker_api, master_readiness, dhan_status = current_modules
     from types import SimpleNamespace
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient
