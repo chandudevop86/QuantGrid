@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
+import TradingSafetyPanel from "../components/TradingSafetyPanel";
 import AppHeader from "../components/AppHeader";
 import Sidebar from "../components/Sidebar";
 import WorkspaceCommandPalette from "../components/WorkspaceCommandPalette";
@@ -67,7 +68,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
                 onMenuToggle={() => setNavigationOpen((value) => !value)}
                 onSearch={() => setSearchOpen(true)}
               />
-              <div className="app-content">{children}</div>
+              <div className="app-content">{authenticated && ["/", "/market", "/settings", "/paper-trades"].includes(location.pathname) && canAccessRoute(getCurrentRole(), location.pathname) && <TradingSafetyPanel key={location.pathname} />}{children}</div>
             </main>
             {authenticated && !isTerminal && <WorkspaceContext />}
             {searchOpen && <WorkspaceCommandPalette onClose={() => setSearchOpen(false)} />}
