@@ -41,3 +41,34 @@ def test_reservation_capacity_includes_unknown_exposure(monkeypatch):
     assert result["remaining"] == 2000
     assert result["states"]["unknown"] == 1
     assert result["live_enabled"] is False
+
+
+def test_option_readiness_route_role_authorization(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+    from Backend.presentation.api.auth import current_user
+
+    app = FastAPI()
+    app.include_router(broker_api.router, prefix="/broker")
+    monkeypatch.setattr(master_readiness, "readiness", lambda: {"ok": False})
+    monkeypatch.setattr(dhan_status, "dhan_credentials", lambda: {"client_id": None})
+    with TestClient(app) as client:
+        for role in ("admin", "ops", "trader", "developer", "viewer"):
+            app.dependency_overrides[current_user] = lambda: SimpleNamespace(role=role)
+            response = client.get("/broker/readiness/options")
+            if role in ("admin", "ops"):
+                assert response.status_code == 200
+                assert response.json()["live_enabled"] is False
+                assert response.json()["remaining"] is None
+            else:
+                assert response.status_code == 403
+                assert "cap" not in response.json()
+
+        def unauthenticated():
+            raise HTTPException(status_code=401, detail="Authentication required")
+
+        app.dependency_overrides[current_user] = unauthenticated
+        response = client.get("/broker/readiness/options")
+        assert response.status_code == 401
+        assert "cap" not in response.json()
