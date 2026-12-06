@@ -301,3 +301,33 @@ body, button, input, select, textarea { -webkit-font-smoothing: antialiased; }
 @media (prefers-reduced-motion: reduce) {
   .qg-workspace-v3 *, .qg-command-layer * {animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important;}
 }
+
+/* Workspace V4: compact graphite terminal, accessible responsive cards. */
+.qg-workspace-v3 { background: #0b1018; }
+.qg-workspace-v3 .qg-sidebar.sidebar { background: #101722; border-color: #293444; }
+.qg-workspace-v3 .qg-app-header { background: #101722; border-color: #293444; }
+.qg-workspace-v3 .qg-workspace-context { background: #101722; border-color: #293444; }
+.qg-workspace-v3 .app-content { padding: clamp(12px, 1.7vw, 26px); }
+.qg-workspace-v3 .page-heading h1 { font-size: clamp(22px, 2.2vw, 32px); letter-spacing: -.035em; }
+.qg-workspace-v3 .metric-card { background: #151e2b; border: 1px solid #303d50; border-radius: 10px; box-shadow: none; min-width: 0; font-variant-numeric: tabular-nums; }
+.qg-workspace-v3 .metric-card strong { overflow-wrap: anywhere; }
+.qg-workspace-v3 .dashboard-section { border-radius: 12px; }
+.qg-workspace-v3 .qg-sidebar .nav-link { border-radius: 6px; }
+.qg-workspace-v3 .qg-sidebar .nav-link.active { background: #18353c; }
+.qg-workspace-v3 :is(button,a,input,select,summary):focus-visible { outline: 2px solid #79e8df; outline-offset: 3px; }
+.qg-workspace-v3 .qg-safety-panel { margin-bottom: 20px; padding: 16px; border: 1px solid #344459; background: #101925; }
+.qg-safety-panel .section-header { display: flex; flex-wrap: wrap; gap: 12px; }
+.qg-safety-panel .metric-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,150px),1fr)); gap: 10px; }
+.qg-safety-panel .metric-card { display: grid; align-content: start; gap: 8px; padding: 12px; }
+.qg-safety-panel .metric-card span,.qg-safety-panel .metric-card small { color: #aebfd2; font-size: 12px; overflow-wrap: anywhere; }
+.qg-safety-panel .metric-card strong { font-size: 18px; color: #f0f6ff; }
+.qg-safety-panel details { margin-top: 12px; border-top: 1px solid #344459; padding-top: 10px; }
+.qg-safety-panel summary { cursor: pointer; color: #c6d9eb; font-weight: 650; padding: 8px 0; }
+.qg-safety-panel button:disabled { background: #252f3e; color: #b8c4d2; border: 1px solid #46546a; cursor: not-allowed; }
+@media (max-width: 640px) {
+  .qg-workspace-v3 .app-content { padding: 12px; }
+  .qg-safety-panel .metric-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .qg-safety-panel .metric-card { padding: 10px; }
+  .qg-safety-panel .metric-card strong { font-size: 15px; }
+}
+@media (max-width: 360px) { .qg-safety-panel .metric-grid { grid-template-columns: minmax(0,1fr); } }
