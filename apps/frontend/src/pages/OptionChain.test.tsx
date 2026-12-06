@@ -42,7 +42,7 @@ describe("NIFTY option chain", () => {
     fireEvent.click(trigger);
     expect(await screen.findByRole("dialog", { name: "NIFTY 24,500 CE" })).toBeVisible();
     await waitFor(() => expect(api.optionCandles).toHaveBeenCalledWith("41012", "1m", { symbol: "NIFTY", strike: 24500, side: "CE" }));
-    expect(screen.getByRole("img", { name: "NIFTY candlestick chart" })).toBeVisible();
+    expect(screen.getByRole("img", { name: "Candlestick chart" })).toBeVisible();
   });
 
   it("asks the backend to resolve a contract when the chain omits its security ID", async () => {
