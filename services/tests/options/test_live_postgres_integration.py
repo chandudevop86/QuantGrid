@@ -517,7 +517,7 @@ def test_legacy_binding_and_transition_rejected(pg):
     assert reserve_postgres_premium(engine, **args, premium_rupees=5000)["state"] == "reserved"
 
 
-@pytest.mark.parametrize("scenario", ["zero_fill", "wrong_price", "legacy_missing_fingerprint"])
+@pytest.mark.parametrize("scenario", ["zero_fill", "wrong_price", "wrong_quantity", "wrong_correlation", "duplicate_order", "outage", "legacy_missing_fingerprint", "concurrent_release"])
 def test_verified_release_capital(pg, monkeypatch, scenario):
     from Backend.application.options.live_verified_recovery import reconcile_verified
     from Backend.application.options.dhan_reconciliation_reader import BrokerReconciliationUnavailable
@@ -539,7 +539,12 @@ def test_verified_release_capital(pg, monkeypatch, scenario):
 
         def get_order_list(self):
             self.reads += 1
-            return {"status": "success", "data": [dict(self.order)]}
+            if self.reads and getattr(self, "offline", False):
+                raise TimeoutError("simulated outage")
+            rows = [dict(self.order)]
+            if getattr(self, "duplicate", False):
+                rows.append(dict(self.order))
+            return {"status": "success", "data": rows}
 
         def get_positions(self):
             return {"status": "success", "data": []}
@@ -548,6 +553,14 @@ def test_verified_release_capital(pg, monkeypatch, scenario):
     reconcile_verified(engine, **args, sdk_client=broker, configured_client_id=account)
     if scenario == "wrong_price":
         broker.order["price"] = 51
+    elif scenario == "wrong_quantity":
+        broker.order["quantity"] = 200
+    elif scenario == "wrong_correlation":
+        broker.order["correlationId"] = "unrelated"
+    elif scenario == "duplicate_order":
+        broker.duplicate = True
+    elif scenario == "outage":
+        broker.offline = True
     elif scenario == "legacy_missing_fingerprint":
         with engine.begin() as conn:
             conn.execute(text("""DELETE FROM option_live_order_fingerprints WHERE reservation_id IN
@@ -556,18 +569,25 @@ def test_verified_release_capital(pg, monkeypatch, scenario):
     release_args = dict(args, broker_order_id="verified-release", security_id="12345",
                         sdk_client=broker, configured_client_id=account)
     broker.reads = 0
-    if scenario == "zero_fill":
-        assert release_postgres_rejected_order(engine, **release_args)["state"] == "released"
-        assert broker.reads == 1
+    if scenario in ("zero_fill", "concurrent_release"):
+        def release(_):
+            try:
+                return release_postgres_rejected_order(engine, **release_args)["state"]
+            except PostgresReservationRejected:
+                return None
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            results = list(pool.map(release, range(5 if scenario == "concurrent_release" else 1)))
+        assert results.count("released") == 1
+        assert broker.reads == 2
         with pytest.raises(PostgresReservationRejected):
             release_postgres_rejected_order(engine, **release_args)
-        assert broker.reads == 1
+        assert broker.reads == 2
         assert reserve_postgres_premium(engine, broker_account_id=account, actor_id="other",
                                        key=uuid4().hex, premium_rupees=5000)["state"] == "reserved"
     else:
         with pytest.raises((PostgresReservationRejected, BrokerReconciliationUnavailable)):
             release_postgres_rejected_order(engine, **release_args)
-        assert broker.reads == (1 if scenario == "wrong_price" else 0)
+        assert broker.reads == (0 if scenario == "legacy_missing_fingerprint" else 1)
         assert reserve_postgres_premium(engine, **args, premium_rupees=5000)["state"] == "submitted"
         with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
             reserve_postgres_premium(engine, broker_account_id=account, actor_id="other",
