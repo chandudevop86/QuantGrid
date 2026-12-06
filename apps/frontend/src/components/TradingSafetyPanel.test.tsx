@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, waitFor, cleanup, act } from "@testing-library/react";
 import TradingSafetyPanel, { evidenceLabel, premiumLabel } from "./TradingSafetyPanel";
 import { api } from "../api";
+import { getCurrentRole } from "../roles";
 
-vi.mock("../roles", () => ({ getCurrentRole: () => "admin" }));
+vi.mock("../roles", () => ({ getCurrentRole: vi.fn(() => "admin") }));
 vi.mock("../api", () => ({ api: {
   brokerStatus: vi.fn(), tradingSafetyReadiness: vi.fn(), optionSafetyReadiness: vi.fn(),
 } }));
@@ -39,4 +40,26 @@ describe("trading safety", () => {
       expect((screen.getByRole("button", { name: "Live trading unavailable" }) as HTMLButtonElement).disabled).toBe(true);
     } finally { cleanup(); }
   });
+});
+
+
+it("removes privileged evidence after role downgrade", async () => {
+  vi.mocked(getCurrentRole).mockReturnValue("admin");
+  vi.mocked(api.brokerStatus).mockResolvedValue({ connected: true });
+  vi.mocked(api.tradingSafetyReadiness).mockResolvedValue({});
+  vi.mocked(api.optionSafetyReadiness).mockResolvedValue({ cap: 5000, master: { reason: "private-evidence" } });
+  try {
+    render(<TradingSafetyPanel />);
+    await waitFor(() => expect(screen.getByText("private-evidence")).toBeTruthy());
+    vi.mocked(api.optionSafetyReadiness).mockClear();
+    act(() => {
+      vi.mocked(getCurrentRole).mockReturnValue("viewer");
+      window.dispatchEvent(new CustomEvent("quantgrid-role-change"));
+    });
+    await waitFor(() => expect(screen.queryByText("private-evidence")).toBeNull());
+    expect(api.optionSafetyReadiness).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    vi.mocked(getCurrentRole).mockReturnValue("admin");
+  }
 });
