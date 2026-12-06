@@ -385,3 +385,30 @@ body, button, input, select, textarea { -webkit-font-smoothing: antialiased; }
 .qg-workspace-v3 .candle-body.down { background:#f07887; }
 .qg-workspace-v3 .candle-column > span { color:#aebfd2; font-size:10px; }
 @media(max-width:640px) { .qg-workspace-v3 .candle-chart { padding:8px; } }
+
+/* Portfolio workspace: clear account context and aligned financial values. */
+.qg-workspace-v3 .positions-page .position-summary-bar { background:#101925; border:1px solid #344459; border-radius:12px; padding:16px; gap:16px; flex-wrap:wrap; font-variant-numeric:tabular-nums; }
+.qg-workspace-v3 .positions-page .position-summary-bar strong { font-size:clamp(18px,2.2vw,28px); overflow-wrap:anywhere; }
+.qg-workspace-v3 .positions-page .portfolio-insight-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:12px; }
+.qg-workspace-v3 .positions-page .portfolio-insight-card { background:#151e2b; border:1px solid #303d50; border-radius:10px; padding:14px; min-width:0; font-variant-numeric:tabular-nums; }
+.qg-workspace-v3 .positions-page .position-toolbar { display:flex; flex-wrap:wrap; gap:12px; }
+.qg-workspace-v3 .positions-page .position-search { flex:1 1 240px; min-width:0; }
+.qg-workspace-v3 .positions-page .position-search input { width:100%; min-height:44px; box-sizing:border-box; }
+.qg-workspace-v3 .positions-page .position-filter { display:flex; flex-wrap:wrap; gap:6px; }
+.qg-workspace-v3 .positions-page .position-filter button { min-height:40px; border:1px solid #46546a; border-radius:7px; }
+.qg-workspace-v3 .positions-page .position-filter button.active { background:#18353c; color:#b9fff6; border-color:#79e8df; }
+.qg-workspace-v3 .positions-page .position-book { background:#101925; border:1px solid #344459; min-width:0; }
+.qg-workspace-v3 .positions-page .position-table-wrap { max-width:100%; overflow-x:auto; }
+.qg-workspace-v3 .positions-page .position-table { font-variant-numeric:tabular-nums; }
+.qg-workspace-v3 .positions-page .position-table th { background:#192635; color:#c9d9e9; }
+.qg-workspace-v3 .positions-page .position-table td { border-bottom:1px solid #293748; }
+.qg-workspace-v3 .positions-page .position-table .is-positive { color:#65d9b7; }
+.qg-workspace-v3 .positions-page .position-table .is-negative { color:#ff9aa7; }
+.qg-workspace-v3 .positions-page .position-exit-button { min-height:40px; border-radius:7px; }
+.qg-workspace-v3 .positions-page .position-exit-modal { background:#151e2b; border:1px solid #46546a; max-width:calc(100vw - 24px); box-sizing:border-box; max-height:90dvh; overflow:auto; }
+@media(max-width:640px) {
+ .qg-workspace-v3 .positions-page .position-summary-bar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .qg-workspace-v3 .positions-page .portfolio-insight-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .qg-workspace-v3 .positions-page .position-exit-button { min-height:44px; }
+}
+@media(max-width:360px) { .qg-workspace-v3 .positions-page :is(.position-summary-bar,.portfolio-insight-grid) { grid-template-columns:minmax(0,1fr); } }
