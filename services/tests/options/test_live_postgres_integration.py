@@ -654,3 +654,42 @@ def test_previous_day_claim_retains_exposure(pg, monkeypatch, bound):
     with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
         reserve_postgres_premium(engine, broker_account_id=account, actor_id="other",
                                  key=uuid4().hex, premium_rupees=1)
+
+
+def test_recovery_rejects_midnight_during_broker_read(pg, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from Backend.application.options import live_verified_recovery as recovery
+    engine, account = pg
+    args = dict(broker_account_id=account, actor_id="trader", key=uuid4().hex)
+    reserve_postgres_premium(engine, **args, premium_rupees=5000)
+    correlation = _verified_test_claim(engine, args, monkeypatch)
+    ist = timezone(timedelta(hours=5, minutes=30))
+    before = datetime.now(ist).replace(hour=23, minute=59, second=59)
+    after = before + timedelta(seconds=2)
+    moments = iter([before, after])
+
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return next(moments).astimezone(tz)
+
+    class Broker:
+        def get_fund_limits(self):
+            return {"status": "success", "data": {"dhanClientId": account}}
+
+        def get_order_list(self):
+            return {"status": "success", "data": [
+                dict(dhanClientId=account, correlationId=correlation,
+                     securityId="12345", quantity=100, price=50,
+                     transactionType="BUY", exchangeSegment="NSE_FNO",
+                     productType="INTRADAY", orderType="LIMIT",
+                     orderId="midnight-order", orderStatus="CANCELLED", filledQty=0)]}
+
+    monkeypatch.setattr(recovery, "datetime", Clock)
+    with pytest.raises(PostgresReservationRejected, match="stale or cross-day broker evidence"):
+        recovery.reconcile_verified(engine, **args, sdk_client=Broker(),
+                                    configured_client_id=account)
+    assert reserve_postgres_premium(engine, **args, premium_rupees=5000)["state"] == "unknown"
+    with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
+        reserve_postgres_premium(engine, broker_account_id=account, actor_id="other",
+                                 key=uuid4().hex, premium_rupees=1)
