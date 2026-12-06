@@ -328,7 +328,7 @@ def test_legacy_submission_intent_cannot_mutate_reservation(pg):
         """), {"account": account}).scalar_one() == 0
 
 
-@pytest.mark.parametrize("scenario", ["partial_fill", "duplicate_order", "invalid_quantity"])
+@pytest.mark.parametrize("scenario", ["partial_fill", "duplicate_order", "invalid_quantity", "negative_fill", "boolean_fill", "missing_fill", "conflicting_fill", "alternate_only"])
 def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario, monkeypatch):
     from Backend.application.options.dhan_reconciliation_reader import (
         BrokerReconciliationUnavailable,
@@ -350,6 +350,17 @@ def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario, monkeypat
                          transactionType="BUY", exchangeSegment="NSE_FNO", productType="INTRADAY", orderType="LIMIT")
             if scenario == "invalid_quantity":
                 order["filledQty"] = "0"
+            if scenario == "negative_fill":
+                order["filledQty"] = -1
+            elif scenario == "boolean_fill":
+                order["filledQty"] = False
+            elif scenario == "missing_fill":
+                del order["filledQty"]
+            elif scenario == "conflicting_fill":
+                order.update(filledQty=0, filled_qty=1)
+            elif scenario == "alternate_only":
+                del order["filledQty"]
+                order["filled_qty"] = 0
             rows = [order, dict(order)] if scenario == "duplicate_order" else [order]
             return {"status": "success", "data": rows}
 
