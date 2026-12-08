@@ -58,3 +58,26 @@ def test_recovery_rejects_duplicate_order_id_across_correlations():
         match_order({"status": "success", "data": [row, duplicate]},
                     account="test-account", correlation=correlation,
                     security="123", quantity=65, price=Decimal("50"))
+
+
+@pytest.mark.parametrize("response", [
+    {"status": "failure"},
+    {"status": "success", "data": []},
+    {"status": "success", "data": {}},
+    {"status": "success", "data": {"createTime": "2026-12-08 10:00:00"}},
+    {"status": "success", "data": {"createTime": "invalid"}},
+])
+def test_cross_day_lookup_rejects_unverified_evidence(response):
+    from datetime import date
+    from Backend.application.options.live_verified_recovery import historical_correlation_response
+    with pytest.raises(Rejected):
+        historical_correlation_response(response, date(2026, 12, 7))
+
+
+def test_cross_day_lookup_preserves_positive_order_evidence():
+    from datetime import date
+    from Backend.application.options.live_verified_recovery import historical_correlation_response
+    row = {"createTime": "2026-12-07 10:00:00", "orderId": "original"}
+    assert historical_correlation_response(
+        {"status": "success", "data": row}, date(2026, 12, 7)
+    ) == {"status": "success", "data": [row]}
