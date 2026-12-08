@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { api } from "../api";
 import SystemHealthWidget from "../components/SystemHealthWidget";
 import { useStrategySignals } from "../hooks/useAutoSignals";
@@ -90,7 +90,7 @@ function hasHistoricalTrades(backtest: any) {
 }
 
 function performanceValue(backtest: any, value: unknown, formatter: (value: number) => string) {
-  if (!backtest) return "Loading";
+  if (!backtest) return "Not available";
   return hasHistoricalTrades(backtest) ? formatter(numeric(value, 0)) : "Collecting history";
 }
 
@@ -101,24 +101,30 @@ export default function Strategies() {
   const uiMode = useUiMode();
   const developerMode = uiMode === "developer";
 
-  useEffect(() => {
-    let isMounted = true;
-    Promise.all(
-      strategyList.map((strategy) =>
-        api.backtestStrategy(strategy).then((data) => [strategy, data] as const).catch(() => [strategy, null] as const)
-      )
-    ).then((entries) => {
-      if (isMounted) setBacktests(Object.fromEntries(entries));
-    });
-    return () => {
-      isMounted = false;
-    };
-  }, [strategyList]);
+  const [backtestRunning, setBacktestRunning] = useState(false);
+  const [backtestAttempted, setBacktestAttempted] = useState(false);
+
+  async function loadBacktests() {
+    if (backtestRunning) return;
+    setBacktestRunning(true);
+    setBacktestAttempted(true);
+    try {
+      for (const strategy of strategyList) {
+        const data = await api.backtestStrategy(strategy).catch(() => null);
+        setBacktests((previous) => ({ ...previous, [strategy]: data }));
+      }
+    } finally {
+      setBacktestRunning(false);
+    }
+  }
 
   return (
     <section className="dashboard-page">
       <div className="page-heading">
         <h1>Strategies</h1>
+        <button type="button" disabled={backtestRunning} onClick={() => void loadBacktests()}>
+          {backtestRunning ? "Running historical backtests…" : "Load historical backtests"}
+        </button>
         <p>{socketConnected ? "Live strategy updates are event-driven." : "WebSocket offline; using conservative fallback refresh."}</p>
       </div>
 
@@ -138,7 +144,7 @@ export default function Strategies() {
           const tqe = selectedSignal?.trade_qualification ?? {};
           const score = selectedSignal ? signalConfidence(selectedSignal) : signalScore(signals);
           const rr = selectedSignal ? signalRiskRewardValue(selectedSignal) : signalRiskReward(signals);
-          const direction = signalDirection(selectedSignal, rawSignals, Boolean(signal));
+          const direction = hasSignalError ? "UNAVAILABLE" : signalDirection(selectedSignal, rawSignals, Boolean(signal));
           const backtest = backtests[strategy];
           const backtestMetrics = backtest?.metrics ?? {};
           const updatedAt = signal?.updated_at
@@ -334,17 +340,17 @@ export default function Strategies() {
                 <span>
                   <strong>{performanceValue(backtest, backtestMetrics?.win_rate, (value) => `${value.toFixed(1)}%`)}</strong>
                   Historical win rate
-                  <small>{hasHistoricalTrades(backtest) ? "Backtest complete" : "Auto backtest warming up."}</small>
+                  <small>{hasHistoricalTrades(backtest) ? "Backtest complete" : backtestRunning ? "Historical analysis running." : backtestAttempted ? "No historical trades available." : "Load historical backtests on demand."}</small>
                 </span>
                 <span>
-                  <strong>{!backtest ? "Loading" : hasHistoricalTrades(backtest) ? numeric(backtestMetrics?.sharpe_ratio, 0).toFixed(2) : "Calibrating"}</strong>
+                  <strong>{!backtest ? "Not available" : hasHistoricalTrades(backtest) ? numeric(backtestMetrics?.sharpe_ratio, 0).toFixed(2) : "Calibrating"}</strong>
                   Sharpe
-                  <small>{hasHistoricalTrades(backtest) ? "Risk-adjusted historical return." : "Auto backtest warming up."}</small>
+                  <small>{hasHistoricalTrades(backtest) ? "Risk-adjusted historical return." : backtestRunning ? "Historical analysis running." : backtestAttempted ? "No historical trades available." : "Load historical backtests on demand."}</small>
                 </span>
                 <span>
                   <strong>{performanceValue(backtest, backtestMetrics?.recent_accuracy ?? backtestMetrics?.win_rate, (value) => `${value.toFixed(1)}%`)}</strong>
                   Recent accuracy
-                  <small>{hasHistoricalTrades(backtest) ? "Based on recent replay trades." : "Auto backtest warming up."}</small>
+                  <small>{hasHistoricalTrades(backtest) ? "Based on recent replay trades." : backtestRunning ? "Historical analysis running." : backtestAttempted ? "No historical trades available." : "Load historical backtests on demand."}</small>
                 </span>
               </div>
 
