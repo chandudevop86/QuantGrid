@@ -9,6 +9,8 @@ class OptionBuyerLimits:
     live_max_total_exposure_rupees: float = 15000.0
     live_max_lots_per_order: int = 1
     live_enabled: bool = False
+    planned_capital_rupees: float = 20000.0
+    minimum_cash_reserve_rupees: float = 5000.0
 
 
 def check_live_budget(*, ask: float, lot_size: int, lots: int,
@@ -17,6 +19,11 @@ def check_live_budget(*, ask: float, lot_size: int, lots: int,
                       limits: OptionBuyerLimits = OptionBuyerLimits()) -> dict:
     """Preflight only; real orders also require atomic reservation and broker checks."""
     reasons = []
+    policy_values = (limits.live_max_total_exposure_rupees, limits.planned_capital_rupees, limits.minimum_cash_reserve_rupees)
+    valid_policy = all(type(v) in (int, float) and isfinite(v) and v >= 0 for v in policy_values)
+    effective_cap = min(15000.0, limits.live_max_total_exposure_rupees, min(20000.0, limits.planned_capital_rupees) - max(5000.0, limits.minimum_cash_reserve_rupees)) if valid_policy else 0.0
+    if effective_cap <= 0:
+        reasons.append("invalid_live_capital_policy")
     values = (ask, existing_open_premium_rupees, pending_reserved_premium_rupees)
     if not all(type(v) in (int, float) and isfinite(v) and v >= 0 for v in values):
         reasons.append("invalid_exposure_or_quote")
@@ -27,10 +34,10 @@ def check_live_budget(*, ask: float, lot_size: int, lots: int,
     projected = None
     if not reasons:
         projected = ask * lot_size * lots + existing_open_premium_rupees + pending_reserved_premium_rupees
-        if not isfinite(projected) or projected > min(15000.0, limits.live_max_total_exposure_rupees):
+        if not isfinite(projected) or projected > effective_cap:
             reasons.append("live_exposure_cap_exceeded")
     if not limits.live_enabled:
         reasons.append("live_execution_disabled")
     return {"eligible": not reasons, "reasons": reasons,
             "projected_exposure_rupees": projected,
-            "max_exposure_rupees": limits.live_max_total_exposure_rupees}
+            "max_exposure_rupees": effective_cap}
