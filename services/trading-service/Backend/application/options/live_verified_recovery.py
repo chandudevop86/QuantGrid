@@ -35,6 +35,22 @@ def match_order(response, *, account, correlation, security, quantity, price):
     return identity
 
 
+def historical_correlation_response(response, claim_day):
+    """Normalize positive SDK lookup evidence; never infer absence or nonfill."""
+    if not isinstance(response, dict) or response.get("status") not in ("success", "successful"):
+        raise Rejected("historical correlation lookup failed")
+    row = response.get("data")
+    if not isinstance(row, dict):
+        raise Rejected("historical order schema unverified")
+    try:
+        created = datetime.strptime(row["createTime"], "%Y-%m-%d %H:%M:%S").date()
+    except (KeyError, TypeError, ValueError):
+        raise Rejected("historical order date unverified") from None
+    if created != claim_day:
+        raise Rejected("historical order date mismatch")
+    return {"status": "success", "data": [row]}
+
+
 def reconcile_verified(engine, *, broker_account_id, actor_id, key, sdk_client, configured_client_id):
     if engine.dialect.name != "postgresql":
         raise Rejected("PostgreSQL required")
@@ -51,18 +67,26 @@ def reconcile_verified(engine, *, broker_account_id, actor_id, key, sdk_client, 
             row = _lock_reservation(db, broker_account_id=broker_account_id, actor_id=actor_id, key=key)
             if row.state not in ("unknown","submitted"):
                 raise Rejected("recovery unavailable")
-            if not db.execute(text("""
-            SELECT 1 FROM option_live_submission_intents
-            WHERE reservation_id=:id AND
-                (created_at AT TIME ZONE 'Asia/Kolkata')::date =
-                (clock_timestamp() AT TIME ZONE 'Asia/Kolkata')::date
-            """), {"id":row.id}).first():
-                raise Rejected("cross-day recovery requires historical broker evidence")
+            claim_day = db.execute(text("""
+            SELECT (created_at AT TIME ZONE 'Asia/Kolkata')::date
+            FROM option_live_submission_intents WHERE reservation_id=:id
+            """), {"id":row.id}).scalar_one_or_none()
+            if claim_day is None or claim_day > request_day:
+                raise Rejected("invalid claim date")
             fp = db.execute(text("SELECT correlation_id,security_id,quantity,limit_price FROM option_live_order_fingerprints WHERE reservation_id=:id"), {"id":row.id}).first()
             if fp is None:
                 raise Rejected("legacy claim lacks fingerprint")
             if monotonic() - started > 15 or datetime.now(timezone(timedelta(hours=5, minutes=30))).date() != request_day:
                 raise Rejected("stale or cross-day broker evidence")
+            if claim_day != request_day:
+                # Positive identity only; absence never permits retry or release.
+                try:
+                    lookup = sdk_client.get_order_by_correlationID(fp.correlation_id)
+                except Exception:
+                    raise Rejected("historical correlation lookup unavailable") from None
+                response = historical_correlation_response(lookup, claim_day)
+                if monotonic() - started > 15 or datetime.now(timezone(timedelta(hours=5, minutes=30))).date() != request_day:
+                    raise Rejected("stale historical evidence")
             identity = match_order(response,account=broker_account_id,correlation=fp.correlation_id,security=fp.security_id,quantity=fp.quantity,price=fp.limit_price)
             bound = db.execute(text("SELECT broker_account_id,broker_order_id,security_id FROM option_live_pg_order_bindings WHERE reservation_id=:id"), {"id":row.id}).first()
             if bound:
