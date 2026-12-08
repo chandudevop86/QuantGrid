@@ -152,9 +152,11 @@ export function useAutoSignals(strategy: string | null, interval = 5000) {
 
     let isMounted = true;
     let inFlight = false;
+    let lastStarted = -Infinity;
 
     const fetchSignal = async () => {
-      if (!isMounted || inFlight) return;
+      if (!isMounted || inFlight || performance.now() - lastStarted < interval) return;
+      lastStarted = performance.now();
       inFlight = true;
       try {
         setLoading(true);
@@ -254,9 +256,11 @@ export function useStrategySignals(strategies: string[], interval = 5000) {
 
     let isMounted = true;
     let inFlight = false;
+    let lastStarted = -Infinity;
 
     const fetchSignals = async () => {
-      if (!isMounted || inFlight) return;
+      if (!isMounted || inFlight || performance.now() - lastStarted < interval) return;
+      lastStarted = performance.now();
       inFlight = true;
       try {
         setLoading(true);
@@ -275,8 +279,8 @@ export function useStrategySignals(strategies: string[], interval = 5000) {
         const updatedAt = new Date().toISOString();
         const nextSignals: Record<string, AutoSignalState> = {};
 
-        await Promise.all(
-          strategies.map(async (strategy) => {
+        for (const strategy of strategies) {
+            if (!isMounted) break;
             try {
               const result = await api.runSignals({
                 strategy_name: strategy,
@@ -316,8 +320,7 @@ export function useStrategySignals(strategies: string[], interval = 5000) {
             } catch {
               nextSignals[strategy] = { error: "Signal API unavailable" };
             }
-          })
-        );
+        }
 
         if (isMounted) setSignalsByStrategy(nextSignals);
       } catch {
