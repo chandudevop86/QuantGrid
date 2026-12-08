@@ -69,4 +69,16 @@ def test_real_postgres_reservation_migration():
                 conn.execute(sa.text("INSERT INTO option_live_order_fingerprints VALUES (:id,'other-correlation','12345',100,50)"), {"id": rid})
         assert conn.execute(sa.text("SELECT premium_rupees FROM option_live_pg_reservations WHERE id=:id"), {"id": rid}).scalar_one() == 5000
 
+        for statement in (
+            "UPDATE option_live_order_fingerprints SET quantity=200",
+            "DELETE FROM option_live_order_fingerprints",
+            "TRUNCATE option_live_order_fingerprints",
+        ):
+            with pytest.raises(sa.exc.IntegrityError, match="Recovery fingerprint is immutable"):
+                with conn.begin_nested():
+                    conn.execute(sa.text(statement))
+        assert conn.execute(sa.text(
+            "SELECT quantity FROM option_live_order_fingerprints WHERE reservation_id=:id"
+        ), {"id": rid}).scalar_one() == 100
+
     engine.dispose()
