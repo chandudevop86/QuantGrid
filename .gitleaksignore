@@ -1,0 +1,3 @@
+# Two historical synthetic idempotency identifiers, not credentials. Replaced with UUIDs.
+806ef81a09e5aa330116e4c1d2e3625e95280a74:services/tests/options/test_live_master_claim.py:generic-api-key:31
+806ef81a09e5aa330116e4c1d2e3625e95280a74:services/tests/options/test_live_master_claim.py:generic-api-key:40

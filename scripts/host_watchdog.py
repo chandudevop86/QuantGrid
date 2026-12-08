@@ -167,11 +167,37 @@ def option_recovery_status() -> dict:
         return {"name": "option_paper_recovery", "ok": True, "reason": "progress_not_available"}
 
 
+def master_status() -> dict:
+    failure = {"name": "trusted_option_master", "ok": False, "reason": "master_check_failed"}
+    try:
+        result = subprocess.run(
+            ["/root/venv/bin/python", "-m", "Backend.application.options.master_readiness"],
+            cwd="/root/QuantGrid/services/trading-service",
+            env={"PATH": "/usr/bin:/bin", "QUANTGRID_ENV": "production"},
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        if len(result.stdout) > 4096:
+            return failure
+        data = json.loads(result.stdout)
+        allowed = {"master_missing_or_unsafe", "master_stale", "master_integrity_failed", "master_invalid"}
+        if data.get("name") != failure["name"]:
+            return failure
+        if result.returncode == 0 and data.get("ok") is True and data.get("reason") == "master_current":
+            return dict(failure, ok=True, reason="master_current")
+        if result.returncode == 1 and data.get("ok") is False and data.get("reason") in allowed:
+            return dict(failure, reason=data["reason"])
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        pass
+    return failure
+
+
 def main() -> int:
     checks = [service_status(name) for name in SERVICES] + [api_status(), scanner_status(), option_recovery_status(), broker_status()]
     if os.getenv("QUANTGRID_AI_MONITOR_ENABLED") == "true":
         from watchdog_ai import ai_status
         checks.append(ai_status())
+    if os.getenv("QUANTGRID_MASTER_MONITOR_ENABLED") == "true":
+        checks.append(master_status())
     report = {"timestamp_utc": datetime.now(timezone.utc).isoformat(),
               "healthy": all(x["ok"] for x in checks), "checks": checks,
               "mode": "read_only_no_broker_orders_no_auto_restart"}

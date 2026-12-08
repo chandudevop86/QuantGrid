@@ -37,7 +37,8 @@ case "${ACTION}" in
     backup_file="${2:?Usage: $0 verify <backup.dump>}"
     command -v pg_restore >/dev/null 2>&1 || { echo "pg_restore is not installed." >&2; exit 1; }
     [[ -f "${backup_file}" ]] || { echo "Backup not found: ${backup_file}" >&2; exit 1; }
-    [[ -f "${backup_file}.sha256" ]] && sha256sum --check "${backup_file}.sha256"
+    [[ -f "${backup_file}.sha256" ]] || { echo "Backup checksum missing." >&2; exit 1; }
+    sha256sum --check "${backup_file}.sha256"
     pg_restore --list "${backup_file}" >/dev/null
     "$(python_bin)" "${APP_DIR}/scripts/option_ledger_backup.py" verify "${backup_file}"
     echo "Backup archive is readable: ${backup_file}"
@@ -51,6 +52,8 @@ case "${ACTION}" in
     [[ -n "${RESTORE_DATABASE_URL:-}" ]] || { echo "RESTORE_DATABASE_URL is required." >&2; exit 1; }
     [[ -f "${backup_file}" ]] || { echo "Backup not found: ${backup_file}" >&2; exit 1; }
     command -v pg_restore >/dev/null 2>&1 || { echo "pg_restore is not installed." >&2; exit 1; }
+    [[ -f "${backup_file}.sha256" ]] || { echo "Backup checksum missing." >&2; exit 1; }
+    sha256sum --check "${backup_file}.sha256"
     "$(python_bin)" "${APP_DIR}/scripts/option_ledger_backup.py" restore-check "${backup_file}" \
       ${RESTORE_OPTION_PAPER_LEDGER:+"${RESTORE_OPTION_PAPER_LEDGER}"}
     "$(python_bin)" "${APP_DIR}/scripts/postgres_archive.py" restore "${backup_file}"
