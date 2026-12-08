@@ -19,11 +19,11 @@ def upgrade():
     )""")
 
     op.execute("""CREATE FUNCTION reject_option_live_fingerprint_mutation()
-        RETURNS trigger LANGUAGE plpgsql AS $
+        RETURNS trigger LANGUAGE plpgsql AS $qg$
         BEGIN
             RAISE EXCEPTION 'Recovery fingerprint is immutable' USING ERRCODE = '23514';
         END;
-        $""")
+        $qg$""")
     op.execute("""CREATE TRIGGER option_live_fingerprint_immutable
         BEFORE UPDATE OR DELETE ON option_live_order_fingerprints
         FOR EACH ROW EXECUTE FUNCTION reject_option_live_fingerprint_mutation()""")
