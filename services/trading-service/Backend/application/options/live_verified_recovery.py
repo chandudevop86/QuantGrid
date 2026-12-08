@@ -138,7 +138,7 @@ def claim_verified(engine, *, broker_account_id, actor_id, key,
         raise Rejected("invalid quantity")
     price = _amount(limit_price)
     premium = price * quantity
-    if premium > 5000:
+    if premium > 15000:
         raise Rejected("premium cap exceeded")
     submission = uuid4()
     correlation = submission.hex[:30]
