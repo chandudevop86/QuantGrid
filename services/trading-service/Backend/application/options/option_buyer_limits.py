@@ -6,7 +6,7 @@ from math import isfinite
 @dataclass(frozen=True)
 class OptionBuyerLimits:
     paper_max_premium_rupees: float = 100000.0
-    live_max_total_exposure_rupees: float = 5000.0
+    live_max_total_exposure_rupees: float = 15000.0
     live_max_lots_per_order: int = 1
     live_enabled: bool = False
 
@@ -27,7 +27,7 @@ def check_live_budget(*, ask: float, lot_size: int, lots: int,
     projected = None
     if not reasons:
         projected = ask * lot_size * lots + existing_open_premium_rupees + pending_reserved_premium_rupees
-        if not isfinite(projected) or projected > min(5000.0, limits.live_max_total_exposure_rupees):
+        if not isfinite(projected) or projected > min(15000.0, limits.live_max_total_exposure_rupees):
             reasons.append("live_exposure_cap_exceeded")
     if not limits.live_enabled:
         reasons.append("live_execution_disabled")
