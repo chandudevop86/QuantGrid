@@ -18,6 +18,19 @@ def upgrade():
         limit_price NUMERIC(14,2) NOT NULL CHECK(limit_price > 0)
     )""")
 
+    op.execute("""CREATE FUNCTION reject_option_live_fingerprint_mutation()
+        RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+            RAISE EXCEPTION 'Recovery fingerprint is immutable' USING ERRCODE = '23514';
+        END;
+        $""")
+    op.execute("""CREATE TRIGGER option_live_fingerprint_immutable
+        BEFORE UPDATE OR DELETE ON option_live_order_fingerprints
+        FOR EACH ROW EXECUTE FUNCTION reject_option_live_fingerprint_mutation()""")
+    op.execute("""CREATE TRIGGER option_live_fingerprint_no_truncate
+        BEFORE TRUNCATE ON option_live_order_fingerprints
+        FOR EACH STATEMENT EXECUTE FUNCTION reject_option_live_fingerprint_mutation()""")
+
 
 def downgrade():
     raise RuntimeError("Recovery evidence cannot be dropped automatically")
