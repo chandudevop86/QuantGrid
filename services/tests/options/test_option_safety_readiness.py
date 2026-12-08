@@ -20,7 +20,7 @@ def test_missing_account_never_reports_available_capital(monkeypatch, current_mo
     monkeypatch.setattr(dhan_status, "dhan_credentials", lambda: {"client_id": None})
     result = broker_api.option_safety_readiness("admin")
     assert result["live_enabled"] is False
-    assert result["cap"] == 5000
+    assert result["cap"] == 15000
     assert result["remaining"] is None
     assert result["states"] is None
 
@@ -51,7 +51,7 @@ def test_reservation_capacity_includes_unknown_exposure(monkeypatch, current_mod
     monkeypatch.setattr(broker_api, "SessionLocal", session)
     result = broker_api.option_safety_readiness("admin")
     assert result["reserved"] == 3000
-    assert result["remaining"] == 2000
+    assert result["remaining"] == 12000
     assert result["states"]["unknown"] == 1
     assert result["live_enabled"] is False
 
