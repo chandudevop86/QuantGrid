@@ -22,7 +22,7 @@ def test_non_postgres_engine_rejected_before_database_access():
         )
 
 
-def test_cap_above_5000_rejected():
+def test_cap_above_15000_rejected():
     class Engine:
         dialect = SimpleNamespace(name="postgresql")
         def begin(self):
@@ -30,7 +30,7 @@ def test_cap_above_5000_rejected():
     with pytest.raises(PostgresReservationRejected, match="cap"):
         reserve_postgres_premium(
             Engine(), broker_account_id="broker-1", actor_id="trader",
-            key="request-identifier-001", premium_rupees=100, cap_rupees=5001,
+            key="request-identifier-001", premium_rupees=100, cap_rupees=15001,
         )
 
 
