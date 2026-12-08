@@ -26,7 +26,7 @@ def _amount(value):
 
 
 def reserve_postgres_premium(engine, *, broker_account_id, actor_id, key,
-                             premium_rupees, cap_rupees=5000):
+                             premium_rupees, cap_rupees=15000):
     """Reserve atomically; rejects missing account provisioning and stale keys.
 
     Requires a PostgreSQL SQLAlchemy engine. The account row must already exist;
@@ -38,8 +38,8 @@ def reserve_postgres_premium(engine, *, broker_account_id, actor_id, key,
            for v in (broker_account_id, actor_id, key)) or not 16 <= len(key) <= 128:
         raise PostgresReservationRejected("invalid reservation identity")
     premium, cap = _amount(premium_rupees), _amount(cap_rupees)
-    if cap > Decimal("5000"):
-        raise PostgresReservationRejected("cap cannot exceed 5000")
+    if cap > Decimal("15000"):
+        raise PostgresReservationRejected("cap cannot exceed 15000")
     with engine.begin() as connection:
         account = connection.execute(text("""
             SELECT broker_account_id FROM option_live_account_locks
