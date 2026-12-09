@@ -1146,7 +1146,7 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
             {
                 "symbol": symbol,
                 "interval": "1m",
-                "period": "1d",
+                "period": "5d",
                 "capital": 100000,
                 "risk_pct": 1,
                 "rr_ratio": 2,
@@ -1156,12 +1156,16 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
         analyses = results[symbol].get("strategies", {"single": results[symbol]})
         if any("error" in analysis for analysis in analyses.values()):
             results[symbol]["status"] = "analysis_error"
+        elif any(analysis.get("candles_analyzed", 30) < 30 for analysis in analyses.values()):
+            results[symbol]["status"] = "insufficient_history"
+            # Do not replay a partially executed strategy batch on the same candle.
+            _LAST_AUTO_PAPER_CANDLE[symbol] = latest_candle
         else:
             _LAST_AUTO_PAPER_CANDLE[symbol] = latest_candle
 
     return {
         "status": "partial_failure" if any(
-            result.get("status") in {"market_data_error", "analysis_error"}
+            result.get("status") in {"market_data_error", "analysis_error", "insufficient_history", "no_market_data", "missing_candle_timestamp", "stale_candle"}
             for result in results.values()
         ) else "completed",
         "execution_mode": "paper",
