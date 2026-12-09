@@ -51,7 +51,7 @@ def test_api_status_requires_healthy_application_response(monkeypatch):
         response = io.BytesIO(json.dumps(payload).encode())
         response.status = 200
         monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **k: response)
-        assert module.api_status() == {"name": "backend_api", "ok": expected}
+        assert module.api_status()["ok"] is expected
 
 
 def test_api_status_rejects_invalid_json(monkeypatch):
@@ -59,7 +59,7 @@ def test_api_status_rejects_invalid_json(monkeypatch):
     response = io.BytesIO(b"<html>frontend</html>")
     response.status = 200
     monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **k: response)
-    assert module.api_status() == {"name": "backend_api", "ok": False}
+    assert module.api_status() == {"name": "backend_api", "ok": False, "reason": "invalid_health_response"}
 
 
 def test_loopback_probe_supplies_https_proxy_header(monkeypatch):
@@ -230,3 +230,27 @@ def test_master_monitor_opt_in_and_notification_report(monkeypatch, capsys):
     assert module.main() == 0
     assert telegram.call_args.args[0]["healthy"] is True
     capsys.readouterr()
+
+
+def test_api_status_reports_market_data_failure_without_leaking_payload(monkeypatch):
+    module = _load()
+    payload = {"status": "degraded", "services": {
+        "db": {"healthy": True},
+        "market_data": {"healthy": False, "message": "private detail"},
+        "private identifier": {"healthy": False},
+    }}
+    response = io.BytesIO(json.dumps(payload).encode())
+    response.status = 200
+    monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **k: response)
+    assert module.api_status() == {
+        "name": "backend_api", "ok": False,
+        "reason": "unhealthy_services:market_data,other",
+    }
+
+
+def test_api_status_distinguishes_connection_failure(monkeypatch):
+    module = _load()
+    def offline(*args, **kwargs):
+        raise OSError("private detail")
+    monkeypatch.setattr(module.urllib.request, "urlopen", offline)
+    assert module.api_status()["reason"] == "connection_failed"
