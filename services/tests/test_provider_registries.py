@@ -103,7 +103,7 @@ def test_paper_failover_rejects_short_history():
 
     class Complete(_FallbackProvider):
         def get_candles(self, symbol, interval, period, limit):
-            return [{"timestamp": str(i)} for i in range(30)]
+            return [{"timestamp": 1700000000 + 60 * i} for i in range(30)]
 
     provider = PaperFailoverProvider([Short(), Complete()])
     assert len(provider.get_candles("NIFTY", "1m", "5d", 100)) == 30
@@ -117,3 +117,13 @@ def test_paper_failover_rejects_all_short_history():
     with pytest.raises(MarketDataProviderError, match="Insufficient candle history"):
         provider.get_candles("NIFTY", "1m", "5d", 100)
     assert len(provider.get_candles("NIFTY", "1m", "5d", 1)) == 1
+
+
+def test_paper_failover_rejects_duplicate_history():
+    class Duplicate(_FallbackProvider):
+        def get_candles(self, symbol, interval, period, limit):
+            return [{"timestamp": 1700000000}] * 30
+
+    provider = PaperFailoverProvider([Duplicate()])
+    with pytest.raises(MarketDataProviderError, match="Duplicate or unordered"):
+        provider.get_candles("NIFTY", "1m", "5d", 100)
