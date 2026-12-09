@@ -95,3 +95,25 @@ def test_broker_registry_separates_implemented_and_planned_adapters():
 
     with pytest.raises(RuntimeError, match="future integration"):
         create_broker_adapter("zerodha")
+
+
+def test_paper_failover_rejects_short_history():
+    class Short(_FallbackProvider):
+        provider_name = "short"
+
+    class Complete(_FallbackProvider):
+        def get_candles(self, symbol, interval, period, limit):
+            return [{"timestamp": str(i)} for i in range(30)]
+
+    provider = PaperFailoverProvider([Short(), Complete()])
+    assert len(provider.get_candles("NIFTY", "1m", "5d", 100)) == 30
+    assert provider.provider_name == "fallback"
+    assert "Insufficient candle history" in provider.failures[0].error
+    assert provider.live_suitable is False
+
+
+def test_paper_failover_rejects_all_short_history():
+    provider = PaperFailoverProvider([_FallbackProvider()])
+    with pytest.raises(MarketDataProviderError, match="Insufficient candle history"):
+        provider.get_candles("NIFTY", "1m", "5d", 100)
+    assert len(provider.get_candles("NIFTY", "1m", "5d", 1)) == 1
