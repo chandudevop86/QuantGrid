@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import datetime
 
 from Backend.infrastructure.market_data import dhan_provider
 from Backend.infrastructure.market_data.registry import configured_paper_fallback_names
@@ -22,10 +22,7 @@ def test_short_dhan_period_uses_at_least_seven_calendar_days(monkeypatch):
     class _FixedDateTime:
         @classmethod
         def now(cls, _tz):
-            class _Now:
-                def date(self):
-                    return date(2026, 9, 28)
-            return _Now()
+            return datetime(2026, 9, 28, 9, 16, 30, tzinfo=_tz)
 
     monkeypatch.setattr(dhan_provider, "datetime", _FixedDateTime)
     monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "paper-client")
@@ -44,5 +41,5 @@ def test_short_dhan_period_uses_at_least_seven_calendar_days(monkeypatch):
 
     dhan_provider.DhanProvider().get_candles("NIFTY", "1m", "1d", 200)
 
-    assert captured["to_date"] == "2026-09-28"
-    assert captured["from_date"] == "2026-09-21"
+    assert captured["to_date"] == "2026-09-28 09:16:30"
+    assert captured["from_date"] == "2026-09-21 09:15:00"
