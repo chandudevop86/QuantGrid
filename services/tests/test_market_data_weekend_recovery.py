@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+import pytest
+
 from Backend.infrastructure.market_data import dhan_provider
 from Backend.infrastructure.market_data.registry import configured_paper_fallback_names
 
@@ -39,7 +41,8 @@ def test_short_dhan_period_uses_at_least_seven_calendar_days(monkeypatch):
 
     monkeypatch.setattr(dhan_provider, "dhan_sdk_client", lambda: _FakeDhan())
 
-    dhan_provider.DhanProvider().get_candles("NIFTY", "1m", "1d", 200)
+    with pytest.raises(dhan_provider.MarketDataProviderError, match="no usable candles"):
+        dhan_provider.DhanProvider().get_candles("NIFTY", "1m", "1d", 200)
 
     assert captured["to_date"] == "2026-09-28 09:16:30"
     assert captured["from_date"] == "2026-09-21 09:15:00"
