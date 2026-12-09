@@ -179,3 +179,26 @@ def test_auto_paper_reports_insufficient_history(monkeypatch):
     repeated = worker._run_periodic_auto_paper()
     assert repeated["status"] == "partial_failure"
     assert repeated["symbols"]["NIFTY"]["status"] == "insufficient_history"
+
+
+def test_auto_paper_recovers_only_after_new_valid_candle(monkeypatch):
+    monkeypatch.setattr(worker, "_LAST_AUTO_PAPER_CANDLE", {})
+    monkeypatch.setattr(worker, "_LAST_AUTO_PAPER_INSUFFICIENT", {})
+    monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
+    market = _MarketService((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat())
+    monkeypatch.setattr(worker, "get_market_data_service", lambda: market)
+    monkeypatch.setattr(worker, "_auto_paper_symbols", lambda: ["NIFTY"])
+    calls = []
+
+    def scan(payload):
+        calls.append(payload)
+        return {"candles_analyzed": 1 if len(calls) == 1 else 30}
+
+    monkeypatch.setattr(worker, "_run_auto_paper_job", scan)
+    assert worker._run_periodic_auto_paper()["status"] == "partial_failure"
+    assert worker._run_periodic_auto_paper()["status"] == "partial_failure"
+    assert len(calls) == 1
+    market.timestamp = datetime.now(timezone.utc).isoformat()
+    assert worker._run_periodic_auto_paper()["status"] == "completed"
+    assert len(calls) == 2
+    assert worker._LAST_AUTO_PAPER_INSUFFICIENT == {}
