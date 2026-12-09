@@ -137,11 +137,17 @@ class PaperFailoverProvider(MarketDataProvider):
                         raise MarketDataProviderError("Duplicate or unordered candle timestamps.")
                     if timestamps[-1] > datetime.now(timezone.utc):
                         raise MarketDataProviderError("Future candle timestamp.")
-                    from Backend.application.candle_validation import validation_settings
+                    from Backend.application.candle_validation import get_market_session, validation_settings
 
                     settings = validation_settings()
                     minutes = {"1m": 1, "5m": 5, "15m": 15, "25m": 25, "60m": 60, "1h": 60}.get(interval)
                     if minutes:
+                        now = datetime.now(timezone.utc)
+                        session = get_market_session(now, settings=settings)
+                        if session.market_live:
+                            max_age = max(settings.reject_after_seconds, minutes * 60 + settings.delayed_feed_tolerance_seconds)
+                            if (now - timestamps[-1]).total_seconds() > max_age:
+                                raise MarketDataProviderError("Stale historical candle response.")
                         ist = ZoneInfo("Asia/Kolkata")
                         for left, right in zip(timestamps, timestamps[1:]):
                             start, end = left.astimezone(ist), right.astimezone(ist)
