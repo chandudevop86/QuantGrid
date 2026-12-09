@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from typing import Callable, Iterable
 
 from Backend.domain.market_data.provider import MarketDataProvider, MarketDataProviderError
@@ -136,6 +137,18 @@ class PaperFailoverProvider(MarketDataProvider):
                         raise MarketDataProviderError("Duplicate or unordered candle timestamps.")
                     if timestamps[-1] > datetime.now(timezone.utc):
                         raise MarketDataProviderError("Future candle timestamp.")
+                    from Backend.application.candle_validation import validation_settings
+
+                    settings = validation_settings()
+                    minutes = {"1m": 1, "5m": 5, "15m": 15, "25m": 25, "60m": 60, "1h": 60}.get(interval)
+                    if minutes:
+                        ist = ZoneInfo("Asia/Kolkata")
+                        for left, right in zip(timestamps, timestamps[1:]):
+                            start, end = left.astimezone(ist), right.astimezone(ist)
+                            if start.date() != end.date():
+                                continue
+                            if (right - left).total_seconds() > minutes * 60 * (settings.max_missing_candles + 1):
+                                raise MarketDataProviderError("Excessive intra-session candle gap.")
                 self._record_success(provider)
                 self.failures = failures
                 return candles
