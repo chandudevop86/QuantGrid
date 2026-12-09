@@ -109,6 +109,7 @@ WORKER_ID = socket.gethostname()
 _LAST_STOCK_RESEARCH_DATE: str | None = None
 _LAST_FUND_RESEARCH_WEEK: str | None = None
 _LAST_AUTO_PAPER_CANDLE: dict[str, str] = {}
+_LAST_AUTO_PAPER_INSUFFICIENT: dict[str, str] = {}
 
 
 
@@ -1137,7 +1138,11 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
 
         if _LAST_AUTO_PAPER_CANDLE.get(symbol) == latest_candle:
             results[symbol] = {
-                "status": "already_scanned",
+                "status": (
+                    "insufficient_history"
+                    if _LAST_AUTO_PAPER_INSUFFICIENT.get(symbol) == latest_candle
+                    else "already_scanned"
+                ),
                 "latest_candle": latest_candle,
             }
             continue
@@ -1159,8 +1164,10 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
         elif any(analysis.get("candles_analyzed", 30) < 30 for analysis in analyses.values()):
             results[symbol]["status"] = "insufficient_history"
             # Do not replay a partially executed strategy batch on the same candle.
+            _LAST_AUTO_PAPER_INSUFFICIENT[symbol] = latest_candle
             _LAST_AUTO_PAPER_CANDLE[symbol] = latest_candle
         else:
+            _LAST_AUTO_PAPER_INSUFFICIENT.pop(symbol, None)
             _LAST_AUTO_PAPER_CANDLE[symbol] = latest_candle
 
     return {
