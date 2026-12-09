@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Callable, Iterable
 
 from Backend.domain.market_data.provider import MarketDataProvider, MarketDataProviderError
@@ -120,6 +121,21 @@ class PaperFailoverProvider(MarketDataProvider):
                     raise MarketDataProviderError(
                         f"Insufficient candle history: received {len(candles)}, required {minimum}."
                     )
+                if period in {"5d", "7d"}:
+                    timestamps = []
+                    for candle in candles:
+                        raw = candle.get("timestamp")
+                        if isinstance(raw, (int, float)):
+                            stamp = datetime.fromtimestamp(raw, timezone.utc)
+                        else:
+                            stamp = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+                        if stamp.tzinfo is None:
+                            raise MarketDataProviderError("Candle timestamp lacks timezone.")
+                        timestamps.append(stamp.astimezone(timezone.utc))
+                    if any(right <= left for left, right in zip(timestamps, timestamps[1:])):
+                        raise MarketDataProviderError("Duplicate or unordered candle timestamps.")
+                    if timestamps[-1] > datetime.now(timezone.utc):
+                        raise MarketDataProviderError("Future candle timestamp.")
                 self._record_success(provider)
                 self.failures = failures
                 return candles
