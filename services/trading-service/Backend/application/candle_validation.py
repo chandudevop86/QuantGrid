@@ -166,7 +166,7 @@ def get_market_session(
         return MarketSession("HOLIDAY", False, False, session_open, session_close, "NSE holiday; stale checks disabled.")
     if premarket_start <= current < session_open:
         return MarketSession("PREMARKET", False, True, session_open, session_close, "NSE premarket window.")
-    if session_open <= current <= session_close:
+    if session_open <= current < session_close:
         return MarketSession("LIVE MARKET", True, True, session_open, session_close, "NSE regular market is open.")
     return MarketSession("MARKET CLOSED", False, True, session_open, session_close, "NSE regular market is closed.")
 
