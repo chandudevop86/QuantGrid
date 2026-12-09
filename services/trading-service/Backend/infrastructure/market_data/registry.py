@@ -115,8 +115,11 @@ class PaperFailoverProvider(MarketDataProvider):
         for provider in self.providers:
             try:
                 candles = provider.get_candles(symbol, interval, period, limit)
-                if not candles:
-                    raise MarketDataProviderError("Market data provider returned no candles.")
+                minimum = min(max(1, int(limit)), 30) if period in {"5d", "7d"} else 1
+                if len(candles) < minimum:
+                    raise MarketDataProviderError(
+                        f"Insufficient candle history: received {len(candles)}, required {minimum}."
+                    )
                 self._record_success(provider)
                 self.failures = failures
                 return candles
