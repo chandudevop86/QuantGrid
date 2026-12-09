@@ -1,6 +1,13 @@
 from __future__ import annotations
 
 import pytest
+from types import SimpleNamespace
+
+
+@pytest.fixture(autouse=True)
+def _closed_market_for_historical_fixtures(monkeypatch):
+    from Backend.application import candle_validation
+    monkeypatch.setattr(candle_validation, "get_market_session", lambda *args, **kwargs: SimpleNamespace(market_live=False))
 
 from Backend.domain.market_data.provider import MarketDataProvider, MarketDataProviderError
 from Backend.infrastructure.broker.registry import broker_registry, create_broker_adapter, supported_brokers
@@ -150,3 +157,16 @@ def test_paper_history_session_gap(monkeypatch, second, accepted):
     else:
         with pytest.raises(MarketDataProviderError, match="Excessive intra-session"):
             provider.get_candles("NIFTY", "1m", "5d", 2)
+
+
+def test_paper_history_rejects_stale_open_market(monkeypatch):
+    from Backend.application import candle_validation
+    monkeypatch.setattr(candle_validation, "get_market_session", lambda *args, **kwargs: SimpleNamespace(market_live=True))
+
+    class Stale(_FallbackProvider):
+        def get_candles(self, symbol, interval, period, limit):
+            return [{"timestamp": 1700000000 + 60 * i} for i in range(30)]
+
+    provider = PaperFailoverProvider([Stale()])
+    with pytest.raises(MarketDataProviderError, match="Stale historical candle response"):
+        provider.get_candles("NIFTY", "1m", "5d", 100)
