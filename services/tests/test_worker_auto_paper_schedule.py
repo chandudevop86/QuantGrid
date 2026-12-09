@@ -60,6 +60,7 @@ def test_periodic_auto_paper_scans_each_candle_once(monkeypatch):
     assert len(calls) == 1
     assert calls[0]["symbol"] == "NIFTY"
     assert calls[0]["interval"] == "1m"
+    assert calls[0]["period"] == "5d"
 
     assert second["symbols"]["NIFTY"]["status"] == "already_scanned"
     assert len(calls) == 1
@@ -161,3 +162,17 @@ def test_auto_paper_provider_failure_does_not_block_other_symbols(monkeypatch):
     assert result["symbols"]["NIFTY"]["status"] == "market_data_error"
     assert calls == ["BANKNIFTY"]
     assert "NIFTY" not in worker._LAST_AUTO_PAPER_CANDLE
+
+
+def test_auto_paper_reports_insufficient_history(monkeypatch):
+    worker._LAST_AUTO_PAPER_CANDLE.clear()
+    monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
+    market = _MarketService()
+    monkeypatch.setattr(worker, "get_market_data_service", lambda: market)
+    monkeypatch.setattr(worker, "_auto_paper_symbols", lambda: ["NIFTY"])
+    monkeypatch.setattr(worker, "_run_auto_paper_job", lambda payload: {
+        "strategies": {"breakout": {"candles_analyzed": 1, "trades": []}}
+    })
+    result = worker._run_periodic_auto_paper()
+    assert result["status"] == "partial_failure"
+    assert result["symbols"]["NIFTY"]["status"] == "insufficient_history"
