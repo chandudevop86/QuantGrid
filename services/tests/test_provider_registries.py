@@ -127,3 +127,26 @@ def test_paper_failover_rejects_duplicate_history():
     provider = PaperFailoverProvider([Duplicate()])
     with pytest.raises(MarketDataProviderError, match="Duplicate or unordered"):
         provider.get_candles("NIFTY", "1m", "5d", 100)
+
+
+@pytest.mark.parametrize("second, accepted", [
+    ("2026-09-25T09:16:00+05:30", True),
+    ("2026-09-25T09:25:00+05:30", False),
+    ("2026-09-28T09:15:00+05:30", True),
+])
+def test_paper_history_session_gap(monkeypatch, second, accepted):
+    monkeypatch.setenv("QUANTGRID_MAX_MISSING_CANDLES", "2")
+
+    class History(_FallbackProvider):
+        def get_candles(self, symbol, interval, period, limit):
+            return [
+                {"timestamp": "2026-09-25T09:15:00+05:30"},
+                {"timestamp": second},
+            ]
+
+    provider = PaperFailoverProvider([History()])
+    if accepted:
+        assert len(provider.get_candles("NIFTY", "1m", "5d", 2)) == 2
+    else:
+        with pytest.raises(MarketDataProviderError, match="Excessive intra-session"):
+            provider.get_candles("NIFTY", "1m", "5d", 2)
