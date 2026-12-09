@@ -176,3 +176,6 @@ def test_auto_paper_reports_insufficient_history(monkeypatch):
     result = worker._run_periodic_auto_paper()
     assert result["status"] == "partial_failure"
     assert result["symbols"]["NIFTY"]["status"] == "insufficient_history"
+    repeated = worker._run_periodic_auto_paper()
+    assert repeated["status"] == "partial_failure"
+    assert repeated["symbols"]["NIFTY"]["status"] == "insufficient_history"
