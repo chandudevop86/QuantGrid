@@ -284,6 +284,10 @@ class DhanProvider(EnvConfiguredProvider):
         )
 
         if isinstance(raw, dict) and str(raw.get("status", "")).lower() in {"failure", "failed", "error"}:
+            remarks = raw.get("remarks")
+            code = remarks.get("error_code") if isinstance(remarks, dict) else None
+            if str(code or raw.get("error_code") or "").upper() == "DH-902":
+                raise MarketDataProviderError("Dhan historical API DH-902: Data API plan required.")
             raise MarketDataProviderError("Dhan historical API reported failure.")
         try:
             candles = _normalize_candles(symbol, raw)
