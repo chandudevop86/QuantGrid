@@ -1331,3 +1331,19 @@ def test_dhan_production_ignores_preexisting_local_cache(monkeypatch):
     monkeypatch.setattr(api, "_dhan_option_provider_payload", lambda *a: pytest.fail("Unexpected broker request"))
     with pytest.raises(RuntimeError, match="coordination unavailable"):
         api._dhan_option_rows("NIFTY", [23400])
+
+
+@pytest.mark.parametrize("payload", [
+    {"status": "failure", "remarks": {"details": {"reason": "unavailable"}}},
+    {"status": "failure", "remarks": {"details": ["unavailable"]}},
+    {"status": "failure", "data": {"details": {"reason": "unavailable"}, "805": "Too many requests"}},
+    {"status": "failure", "data": {"details": ["unavailable"], "805": "Too many requests"}},
+])
+def test_dhan_nested_error_payload_does_not_crash(payload):
+    from Backend.presentation.api.market_api import _dhan_failure_message
+
+    message = _dhan_failure_message(payload)
+    assert isinstance(message, str)
+    assert "rejected" in message
+    if "data" in payload:
+        assert "805" in message
