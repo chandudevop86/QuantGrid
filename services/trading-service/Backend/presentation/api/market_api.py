@@ -743,7 +743,18 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
         lock_token = redis_service.acquire_lock(_DHAN_OPTION_FETCH_LOCK_NAME, ttl_seconds=20)
         if lock_token == "":  # nosec B105
             raise RuntimeError("Dhan option-chain refresh is already in progress. Retry after 5 seconds.")
+        if lock_token is None and os.getenv("QUANTGRID_ENV", "").lower() == "production":
+            raise RuntimeError("Dhan option-chain coordination unavailable; retry later.")
         try:
+            if lock_token:
+                remaining = redis_service.cooldown_remaining(_DHAN_OPTION_COOLDOWN_NAME)
+                if remaining:
+                    raise RuntimeError(f"Dhan option-chain cooldown is active. Retry after {remaining} seconds.")
+                spacing = redis_service.cooldown_remaining("dhan-option-chain-spacing")
+                if spacing:
+                    raise RuntimeError(f"Dhan option-chain request spacing active. Retry after {spacing} seconds.")
+                if not redis_service.start_cooldown("dhan-option-chain-spacing", ttl_seconds=5):
+                    raise RuntimeError("Dhan option-chain coordination unavailable; retry later.")
             security_id, exchange_segment = _dhan_underlying(symbol)
             base_body = {"UnderlyingScrip": security_id, "UnderlyingSeg": exchange_segment}
             expiry_payload = _dhan_option_provider_payload("optionchain/expirylist", base_body)
