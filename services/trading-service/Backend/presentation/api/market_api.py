@@ -342,8 +342,8 @@ def _dhan_option_payload(path: str, body: dict[str, Any]) -> dict[str, Any]:
 
 def _dhan_data_error_code(detail: str | None) -> str | None:
     """Recognize Dhan's documented Data API codes; never infer entitlement."""
-    match = re.search(r"\b(806|807|808|809|810)\b", str(detail or ""))
-    return match.group(1) if match else None
+    match = re.search(r"\b(DH-902|805|806|807|808|809|810)\b", str(detail or ""), re.IGNORECASE)
+    return match.group(1).upper() if match else None
 
 
 def _dhan_option_auth_guidance(
@@ -352,6 +352,7 @@ def _dhan_option_auth_guidance(
     """Give code-specific operator advice without returning stored secrets."""
     error_code = _dhan_data_error_code(detail)
     advice = {
+        "DH-902": "Dhan Data API plan required (DH-902). Verify entitlement for the same account.",
         "806": (
             "Dhan reports that Data APIs are not subscribed (806). If the Dhan "
             "dashboard already shows an active subscription, contact Dhan support "
@@ -489,7 +490,7 @@ def _option_chain_diagnostics(message: str | None, *, provider: str = Provider.D
             "A profile success and active subscription do not verify the Option Chain credential pair.",
             "Never paste tokens or credentials into logs or support tickets.",
         ]
-    elif provider_error_code == "806":
+    elif provider_error_code in {"806", "DH-902"}:
         code = "dhan_data_api_entitlement_rejected"
         likely_causes = [
             "Dhan reports Data APIs are not subscribed for the credentialed account.",
@@ -512,7 +513,7 @@ def _option_chain_diagnostics(message: str | None, *, provider: str = Provider.D
         suggested_actions = [
             "Verify or securely refresh the affected credential used by the QuantGrid API service."
         ]
-    elif "429" in lower or "too many requests" in lower or "cooldown" in lower:
+    elif provider_error_code == "805" or "429" in lower or "too many requests" in lower or "cooldown" in lower:
         code = "dhan_rate_limited"
         likely_causes = ["Dhan Option Chain request frequency exceeded the provider limit."]
         suggested_actions = [
@@ -768,7 +769,7 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
             option_chain = _dhan_option_chain(chain_payload)
         except Exception as exc:
             detail = str(exc).lower()
-            if "429" in detail or "too many requests" in detail:
+            if _dhan_data_error_code(detail) == "805" or "429" in detail or "too many requests" in detail:
                 cooldown = max(60, int(os.getenv("QUANTGRID_DHAN_429_COOLDOWN_SECONDS", "300")))
                 _DHAN_OPTION_COOLDOWN_UNTIL = monotonic() + cooldown
                 redis_service.start_cooldown(_DHAN_OPTION_COOLDOWN_NAME, ttl_seconds=cooldown)
