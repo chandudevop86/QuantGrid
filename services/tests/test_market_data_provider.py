@@ -1191,6 +1191,7 @@ def test_dhan_redis_cross_process_snapshot_and_lock(monkeypatch):
     import sys
     import time
     import uuid
+    from pathlib import Path
     from Backend.application.redis_service import RedisService
 
     executable = shutil.which("redis-server")
@@ -1277,9 +1278,12 @@ else:
             raise AssertionError("unsafe cached quote accepted")
 assert expiry == "2026-12-31"
 """
+        service_root = Path(__file__).resolve().parents[1] / "trading-service"
+        child_env = os.environ.copy()
+        child_env["PYTHONPATH"] = os.pathsep.join([str(service_root), child_env.get("PYTHONPATH", "")])
         for role in ("producer", "consumer"):
             subprocess.run([sys.executable, "-c", broker_code, role],
-                           env=os.environ.copy(), check=True, timeout=20)
+                           cwd=service_root, env=child_env, check=True, timeout=20)
     finally:
         server.terminate()
         server.wait(timeout=10)
