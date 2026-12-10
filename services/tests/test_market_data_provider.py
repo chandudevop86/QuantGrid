@@ -1081,3 +1081,28 @@ def test_dhan_error_806_refers_to_entitlement_not_invalid_token():
     assert "do not buy the plan again" in message
     assert "profile identity could not be confirmed" in message
     assert "invalid credential pair" not in message
+
+
+@pytest.mark.parametrize("lock_token,spacing,write_ok,reason", [
+    (None, None, True, "coordination unavailable"),
+    ("owner", 4, True, "request spacing active"),
+    ("owner", None, False, "coordination unavailable"),
+])
+def test_dhan_production_refresh_fails_closed(monkeypatch, lock_token, spacing, write_ok, reason):
+    from Backend.presentation.api import market_api
+
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_CACHE", {})
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(market_api.redis_service, "acquire_lock", lambda *a, **kw: lock_token)
+    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining",
+                        lambda name: spacing if name == "dhan-option-chain-spacing" else None)
+    monkeypatch.setattr(market_api.redis_service, "start_cooldown", lambda *a, **kw: write_ok)
+    released = []
+    monkeypatch.setattr(market_api.redis_service, "release_lock", lambda name, token: released.append(token))
+    monkeypatch.setattr(market_api, "_dhan_option_provider_payload",
+                        lambda *a, **kw: pytest.fail("Blocked request reached Dhan"))
+
+    with pytest.raises(RuntimeError, match=reason):
+        market_api._dhan_option_rows("NIFTY", [23400])
+    assert released == ([lock_token] if lock_token else [])
