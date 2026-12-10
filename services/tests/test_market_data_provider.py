@@ -1266,8 +1266,8 @@ if role == "producer":
 else:
     rows, expiry = api._dhan_option_rows("NIFTY", [23400, 23450])
     assert not calls
-    assert rows[0]["ce"]["last_price"] == 100
-    assert rows[1]["ce"]["last_price"] == 80
+    assert rows[0]["ce"]["ltp"] == 100
+    assert rows[1]["ce"]["ltp"] == 80
     now = datetime(2026, 12, 10, 9, 1, tzinfo=timezone.utc)
     for row, reason in zip(rows, ("stale", "missing")):
         try:
