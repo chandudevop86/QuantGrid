@@ -1181,3 +1181,58 @@ def test_dhan_concurrent_refresh_owner_blocks_second_process(monkeypatch):
                         lambda *a, **kw: pytest.fail("Concurrent refresh reached broker"))
     with pytest.raises(RuntimeError, match="refresh is already in progress"):
         market_api._dhan_option_rows("NIFTY", [23400])
+
+
+def test_dhan_redis_cross_process_snapshot_and_lock(monkeypatch):
+    import os
+    import shutil
+    import socket
+    import subprocess
+    import sys
+    import time
+    import uuid
+    from Backend.application.redis_service import RedisService
+
+    executable = shutil.which("redis-server")
+    if not executable:
+        pytest.skip("redis-server executable required for real Redis integration")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = subprocess.Popen(
+        [executable, "--bind", "127.0.0.1", "--port", str(port),
+         "--save", "", "--appendonly", "no"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        monkeypatch.setenv("REDIS_URL", f"redis://127.0.0.1:{port}/0")
+        service = RedisService()
+        for _ in range(50):
+            if service.configure().healthy:
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("isolated Redis server failed to start")
+        key = "test:chain:" + uuid.uuid4().hex
+        lock = "test:refresh:" + uuid.uuid4().hex
+        token = service.acquire_lock(lock, ttl_seconds=20)
+        assert token
+        assert service.set_json(key, {"chain": {"23400": {"ce": {"quote_timestamp": None}}}},
+                                ttl_seconds=15)
+        code = """
+import sys
+from Backend.application.redis_service import RedisService
+service = RedisService()
+assert service.configure().healthy
+key, lock = sys.argv[1:]
+assert service.get_json(key)["chain"]["23400"]["ce"]["quote_timestamp"] is None
+assert service.acquire_lock(lock, ttl_seconds=20) == ""
+assert not service.release_lock(lock, "not-owner")
+"""
+        subprocess.run([sys.executable, "-c", code, key, lock],
+                       env=os.environ.copy(), check=True, timeout=10)
+        assert service.release_lock(lock, token)
+        assert service.acquire_lock(lock, ttl_seconds=20)
+    finally:
+        server.terminate()
+        server.wait(timeout=10)
