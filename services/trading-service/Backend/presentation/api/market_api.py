@@ -731,6 +731,7 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
     snapshot_key = f"quantgrid:dhan:chain:v1:{credential_key}:{symbol.upper()}"
     expiry_key = f"quantgrid:dhan:expiry:v1:{credential_key}:{symbol.upper()}"
 
+    production = os.getenv("QUANTGRID_ENV", "").strip().lower() == "production"
     with _DHAN_OPTION_LOCK:
         now = monotonic()
         shared_remaining = redis_service.cooldown_remaining(_DHAN_OPTION_COOLDOWN_NAME)
@@ -740,13 +741,13 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
             remaining = max(1, math.ceil(_DHAN_OPTION_COOLDOWN_UNTIL - now))
             raise RuntimeError(f"Dhan option-chain cooldown is active. Retry after {remaining} seconds.")
         cached = _DHAN_OPTION_CACHE.get(cache_key)
-        if cached and now < cached[0]:
+        if not production and cached and now < cached[0]:
             return deepcopy(cached[1]), cached[2]
 
         lock_token = redis_service.acquire_lock(_DHAN_OPTION_FETCH_LOCK_NAME, ttl_seconds=20)
         if lock_token == "":  # nosec B105
             raise RuntimeError("Dhan option-chain refresh is already in progress. Retry after 5 seconds.")
-        if lock_token is None and os.getenv("QUANTGRID_ENV", "").lower() == "production":
+        if lock_token is None and production:
             raise RuntimeError("Dhan option-chain coordination unavailable; retry later.")
         try:
             snapshot = redis_service.get_json(snapshot_key)
@@ -777,8 +778,12 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
                 chain_payload = _dhan_option_provider_payload("optionchain", base_body | {"Expiry": expiry})
                 logger.info("Dhan option chain received successfully")
                 option_chain = _dhan_option_chain(chain_payload)
+                if production and not option_chain:
+                    raise RuntimeError("Dhan returned an empty option-chain snapshot.")
                 if lock_token and option_chain:
-                    redis_service.set_json(snapshot_key, {"chain": option_chain, "expiry": expiry}, ttl_seconds=15)
+                    published = redis_service.set_json(snapshot_key, {"chain": option_chain, "expiry": expiry}, ttl_seconds=15)
+                    if production and not published:
+                        raise RuntimeError("Dhan option-chain coordination unavailable; snapshot publication failed.")
         except Exception as exc:
             detail = str(exc).lower()
             if _dhan_data_error_code(detail) == "805" or "429" in detail or "too many requests" in detail:
@@ -802,7 +807,7 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
                 "pe": _dhan_leg_payload(put) if isinstance(put, dict) else {},
             })
         ttl = max(15, int(os.getenv("QUANTGRID_OPTION_CHAIN_CACHE_SECONDS", "60")))
-        if not lock_token:
+        if not production and not lock_token:
             _DHAN_OPTION_CACHE[cache_key] = (monotonic() + ttl, deepcopy(rows), expiry)
         return rows, expiry
 
