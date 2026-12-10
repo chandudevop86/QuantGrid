@@ -62,6 +62,18 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
+      - name: Install Redis integration dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          command -v redis-server
+      - name: Mandatory cross-process Redis regression
+        env:
+          QUANTGRID_ENV: local
+          QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
+          QUANTGRID_REQUIRE_REDIS_TEST: "1"
+        run: |
+          PYTHONPATH=services/trading-service:services/tests:. python -m pytest -q services/tests/test_market_data_provider.py::test_dhan_redis_cross_process_snapshot_and_lock
       - name: Ruff lint
         run: ruff check services/trading-service services/tests
       - name: Python syntax check
