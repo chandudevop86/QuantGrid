@@ -434,7 +434,7 @@ def _dhan_failure_message(payload: Any) -> str | None:
             return f"Dhan option-chain API rejected the request ({code}): {message}"
         if message:
             return f"Dhan option-chain API rejected the request: {message}"
-        if remarks and all(value in {None, ""} for value in remarks.values()):
+        if remarks and all(value is None or value == "" for value in remarks.values()):
             return (
                 "Dhan option-chain API rejected the request without an error message. "
                 "Profile login can still pass in this state; verify that Dhan Data APIs / "
@@ -454,7 +454,7 @@ def _dhan_failure_message(payload: Any) -> str | None:
         provider_errors = [
             (str(error_code), str(error_message).strip())
             for error_code, error_message in data.items()
-            if error_message not in {None, ""} and not isinstance(error_message, (dict, list))
+            if not isinstance(error_message, (dict, list)) and error_message is not None and error_message != ""
         ]
         if provider_errors:
             details = "; ".join(f"{error_code}: {error_message}" for error_code, error_message in provider_errors)
