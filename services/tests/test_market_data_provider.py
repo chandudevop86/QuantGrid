@@ -1098,6 +1098,7 @@ def test_dhan_production_refresh_fails_closed(monkeypatch, lock_token, spacing, 
     monkeypatch.setattr(market_api.redis_service, "cooldown_remaining",
                         lambda name: spacing if name == "dhan-option-chain-spacing" else None)
     monkeypatch.setattr(market_api.redis_service, "start_cooldown", lambda *a, **kw: write_ok)
+    monkeypatch.setattr(market_api.redis_service, "get_json", lambda key: None)
     released = []
     monkeypatch.setattr(market_api.redis_service, "release_lock", lambda name, token: released.append(token))
     monkeypatch.setattr(market_api, "_dhan_option_provider_payload",
@@ -1106,3 +1107,51 @@ def test_dhan_production_refresh_fails_closed(monkeypatch, lock_token, spacing, 
     with pytest.raises(RuntimeError, match=reason):
         market_api._dhan_option_rows("NIFTY", [23400])
     assert released == ([lock_token] if lock_token else [])
+
+
+def test_dhan_shared_snapshot_strikes_expiry_and_account_isolation(monkeypatch):
+    from Backend.presentation.api import market_api
+
+    store = {}
+    calls = []
+    credentials = {"client_id": "account-a", "access_token": "test-a"}
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setattr(market_api, "dhan_credentials", lambda: credentials)
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_CACHE", {})
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(market_api.redis_service, "acquire_lock", lambda *a, **kw: "owner")
+    monkeypatch.setattr(market_api.redis_service, "release_lock", lambda *a: True)
+    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name: None)
+    monkeypatch.setattr(market_api.redis_service, "start_cooldown", lambda *a, **kw: True)
+    monkeypatch.setattr(market_api.redis_service, "get_json", store.get)
+
+    def save(key, value, *, ttl_seconds):
+        assert ttl_seconds == (15 if ":chain:" in key else 60)
+        store[key] = value
+        return True
+
+    def provider(path, body):
+        calls.append(path)
+        if path.endswith("expirylist"):
+            return {"status": "success", "data": ["2026-12-31"]}
+        return {"status": "success", "data": {"oc": {
+            "23400": {"ce": {"last_price": 100, "quote_timestamp": "2026-12-10T09:00:00Z"}},
+            "23450": {"ce": {"last_price": 80}},
+        }}}
+
+    monkeypatch.setattr(market_api.redis_service, "set_json", save)
+    monkeypatch.setattr(market_api, "_dhan_option_provider_payload", provider)
+    first, _ = market_api._dhan_option_rows("NIFTY", [23400])
+    second, _ = market_api._dhan_option_rows("NIFTY", [23450])
+    assert len(calls) == 2
+    assert first[0]["ce"]["quote_timestamp"] == "2026-12-10T09:00:00Z"
+    assert second[0]["ce"]["quote_timestamp"] is None
+    for key in list(store):
+        if ":chain:" in key:
+            del store[key]
+    market_api._dhan_option_rows("NIFTY", [23400])
+    assert calls == ["optionchain/expirylist", "optionchain", "optionchain"]
+    credentials.update(client_id="account-b", access_token="test-b")
+    market_api._dhan_option_rows("NIFTY", [23400])
+    assert calls[-2:] == ["optionchain/expirylist", "optionchain"]
+    assert len(calls) == 5
