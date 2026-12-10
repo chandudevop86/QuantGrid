@@ -1235,6 +1235,51 @@ assert not service.release_lock(lock, "not-owner")
                        env=os.environ.copy(), check=True, timeout=10)
         assert service.release_lock(lock, token)
         assert service.acquire_lock(lock, ttl_seconds=20)
+
+        # Independent interpreters exercise the real market API retrieval path.
+        broker_code = """
+import sys
+from datetime import datetime, timezone
+from Backend.presentation.api import market_api as api
+from Backend.application.options.quote_freshness import (
+    QuoteFreshnessError, verify_exchange_quote_timestamp,
+)
+role = sys.argv[1]
+api.dhan_credentials = lambda: {"client_id": "integration-account", "access_token": "integration-placeholder"}
+assert api.redis_service.configure().healthy
+calls = []
+def provider(path, body):
+    assert role == "producer", "consumer made a duplicate broker request"
+    calls.append(path)
+    if path.endswith("expirylist"):
+        return {"status": "success", "data": ["2026-12-31"]}
+    return {"status": "success", "data": {"oc": {
+        "23400": {"ce": {"last_price": 100, "quote_timestamp": "2026-12-10T09:00:00Z"}},
+        "23450": {"ce": {"last_price": 80}},
+    }}}
+api._dhan_option_provider_payload = provider
+if role == "producer":
+    rows, expiry = api._dhan_option_rows("NIFTY", [23400])
+    assert calls == ["optionchain/expirylist", "optionchain"]
+    assert rows[0]["ce"]["quote_timestamp"] == "2026-12-10T09:00:00Z"
+else:
+    rows, expiry = api._dhan_option_rows("NIFTY", [23400, 23450])
+    assert not calls
+    assert rows[0]["ce"]["last_price"] == 100
+    assert rows[1]["ce"]["last_price"] == 80
+    now = datetime(2026, 12, 10, 9, 1, tzinfo=timezone.utc)
+    for row, reason in zip(rows, ("stale", "missing")):
+        try:
+            verify_exchange_quote_timestamp(row["ce"]["quote_timestamp"], now=now)
+        except QuoteFreshnessError as exc:
+            assert reason in str(exc)
+        else:
+            raise AssertionError("unsafe cached quote accepted")
+assert expiry == "2026-12-31"
+"""
+        for role in ("producer", "consumer"):
+            subprocess.run([sys.executable, "-c", broker_code, role],
+                           env=os.environ.copy(), check=True, timeout=20)
     finally:
         server.terminate()
         server.wait(timeout=10)
