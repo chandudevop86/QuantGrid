@@ -1287,3 +1287,47 @@ assert expiry == "2026-12-31"
     finally:
         server.terminate()
         server.wait(timeout=10)
+
+
+@pytest.mark.parametrize("empty_chain,publish_ok,reason", [
+    (True, True, "empty option-chain"),
+    (False, False, "snapshot publication failed"),
+])
+def test_dhan_production_rejects_unusable_snapshot(monkeypatch, empty_chain, publish_ok, reason):
+    from Backend.presentation.api import market_api as api
+
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setattr(api, "_DHAN_OPTION_CACHE", {})
+    monkeypatch.setattr(api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(api.redis_service, "acquire_lock", lambda *a, **kw: "owner")
+    monkeypatch.setattr(api.redis_service, "cooldown_remaining", lambda *a: None)
+    monkeypatch.setattr(api.redis_service, "start_cooldown", lambda *a, **kw: True)
+    monkeypatch.setattr(api.redis_service, "get_json", lambda key: "2026-12-31" if ":expiry:" in key else None)
+    monkeypatch.setattr(api.redis_service, "set_json", lambda *a, **kw: publish_ok)
+    released = []
+    monkeypatch.setattr(api.redis_service, "release_lock", lambda name, token: released.append(token))
+    chain = {} if empty_chain else {"23400": {"ce": {"last_price": 100}}}
+    monkeypatch.setattr(api, "_dhan_option_provider_payload",
+                        lambda *a: {"status": "success", "data": {"oc": chain}})
+    with pytest.raises(RuntimeError, match=reason):
+        api._dhan_option_rows("NIFTY", [23400])
+    assert released == ["owner"]
+    assert not api._DHAN_OPTION_CACHE
+
+
+def test_dhan_production_ignores_preexisting_local_cache(monkeypatch):
+    import hashlib
+    from Backend.presentation.api import market_api as api
+
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setattr(api, "dhan_credentials", lambda: {"client_id": "test", "access_token": "placeholder"})
+    identity = hashlib.sha256(b"test\x00placeholder").hexdigest()
+    monkeypatch.setattr(api, "_DHAN_OPTION_CACHE", {
+        ("NIFTY", (23400,), identity): (api.monotonic() + 60, [{"strike": 23400}], "2026-12-31"),
+    })
+    monkeypatch.setattr(api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(api.redis_service, "cooldown_remaining", lambda *a: None)
+    monkeypatch.setattr(api.redis_service, "acquire_lock", lambda *a, **kw: None)
+    monkeypatch.setattr(api, "_dhan_option_provider_payload", lambda *a: pytest.fail("Unexpected broker request"))
+    with pytest.raises(RuntimeError, match="coordination unavailable"):
+        api._dhan_option_rows("NIFTY", [23400])
