@@ -1195,6 +1195,8 @@ def test_dhan_redis_cross_process_snapshot_and_lock(monkeypatch):
 
     executable = shutil.which("redis-server")
     if not executable:
+        if os.getenv("QUANTGRID_REQUIRE_REDIS_TEST") == "1":
+            pytest.fail("Mandatory Redis integration dependency missing")
         pytest.skip("redis-server executable required for real Redis integration")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
