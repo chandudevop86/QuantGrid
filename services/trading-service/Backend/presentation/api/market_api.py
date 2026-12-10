@@ -728,6 +728,8 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
     identity = "\0".join((credentials["client_id"] or "", credentials["access_token"] or ""))
     credential_key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     cache_key = (symbol.upper(), tuple(strikes), credential_key)
+    snapshot_key = f"quantgrid:dhan:chain:v1:{credential_key}:{symbol.upper()}"
+    expiry_key = f"quantgrid:dhan:expiry:v1:{credential_key}:{symbol.upper()}"
 
     with _DHAN_OPTION_LOCK:
         now = monotonic()
@@ -747,26 +749,36 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
         if lock_token is None and os.getenv("QUANTGRID_ENV", "").lower() == "production":
             raise RuntimeError("Dhan option-chain coordination unavailable; retry later.")
         try:
-            if lock_token:
-                remaining = redis_service.cooldown_remaining(_DHAN_OPTION_COOLDOWN_NAME)
-                if remaining:
-                    raise RuntimeError(f"Dhan option-chain cooldown is active. Retry after {remaining} seconds.")
-                spacing = redis_service.cooldown_remaining("dhan-option-chain-spacing")
-                if spacing:
-                    raise RuntimeError(f"Dhan option-chain request spacing active. Retry after {spacing} seconds.")
-                if not redis_service.start_cooldown("dhan-option-chain-spacing", ttl_seconds=5):
-                    raise RuntimeError("Dhan option-chain coordination unavailable; retry later.")
-            security_id, exchange_segment = _dhan_underlying(symbol)
-            base_body = {"UnderlyingScrip": security_id, "UnderlyingSeg": exchange_segment}
-            expiry_payload = _dhan_option_provider_payload("optionchain/expirylist", base_body)
-            expiry_values = _dhan_expiry_values(expiry_payload)
-            expiry = next((str(item) for item in expiry_values if item), None)
-            if not expiry:
-                raise RuntimeError("Dhan did not return an option-chain expiry.")
-
-            chain_payload = _dhan_option_provider_payload("optionchain", base_body | {"Expiry": expiry})
-            logger.info("Dhan option chain received successfully")
-            option_chain = _dhan_option_chain(chain_payload)
+            snapshot = redis_service.get_json(snapshot_key)
+            if isinstance(snapshot, dict) and isinstance(snapshot.get("chain"), dict) and snapshot["chain"] and isinstance(snapshot.get("expiry"), str):
+                option_chain = snapshot["chain"]
+                expiry = snapshot["expiry"]
+            else:
+                if lock_token:
+                    remaining = redis_service.cooldown_remaining(_DHAN_OPTION_COOLDOWN_NAME)
+                    if remaining:
+                        raise RuntimeError(f"Dhan option-chain cooldown is active. Retry after {remaining} seconds.")
+                    spacing = redis_service.cooldown_remaining("dhan-option-chain-spacing")
+                    if spacing:
+                        raise RuntimeError(f"Dhan option-chain request spacing active. Retry after {spacing} seconds.")
+                    if not redis_service.start_cooldown("dhan-option-chain-spacing", ttl_seconds=5):
+                        raise RuntimeError("Dhan option-chain coordination unavailable; retry later.")
+                security_id, exchange_segment = _dhan_underlying(symbol)
+                base_body = {"UnderlyingScrip": security_id, "UnderlyingSeg": exchange_segment}
+                expiry = redis_service.get_json(expiry_key)
+                if not isinstance(expiry, str) or not expiry:
+                    expiry_payload = _dhan_option_provider_payload("optionchain/expirylist", base_body)
+                    expiry_values = _dhan_expiry_values(expiry_payload)
+                    expiry = next((str(item) for item in expiry_values if item), None)
+                    if not expiry:
+                        raise RuntimeError("Dhan did not return an option-chain expiry.")
+                    if lock_token:
+                        redis_service.set_json(expiry_key, expiry, ttl_seconds=60)
+                chain_payload = _dhan_option_provider_payload("optionchain", base_body | {"Expiry": expiry})
+                logger.info("Dhan option chain received successfully")
+                option_chain = _dhan_option_chain(chain_payload)
+                if lock_token and option_chain:
+                    redis_service.set_json(snapshot_key, {"chain": option_chain, "expiry": expiry}, ttl_seconds=15)
         except Exception as exc:
             detail = str(exc).lower()
             if _dhan_data_error_code(detail) == "805" or "429" in detail or "too many requests" in detail:
@@ -790,7 +802,8 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
                 "pe": _dhan_leg_payload(put) if isinstance(put, dict) else {},
             })
         ttl = max(15, int(os.getenv("QUANTGRID_OPTION_CHAIN_CACHE_SECONDS", "60")))
-        _DHAN_OPTION_CACHE[cache_key] = (monotonic() + ttl, deepcopy(rows), expiry)
+        if not lock_token:
+            _DHAN_OPTION_CACHE[cache_key] = (monotonic() + ttl, deepcopy(rows), expiry)
         return rows, expiry
 
 
