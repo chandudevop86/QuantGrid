@@ -1146,6 +1146,16 @@ def test_dhan_shared_snapshot_strikes_expiry_and_account_isolation(monkeypatch):
     assert len(calls) == 2
     assert first[0]["ce"]["quote_timestamp"] == "2026-12-10T09:00:00Z"
     assert second[0]["ce"]["quote_timestamp"] is None
+    from datetime import datetime, timezone
+    from Backend.application.options.quote_freshness import (
+        QuoteFreshnessError, verify_exchange_quote_timestamp,
+    )
+    now = datetime(2026, 12, 10, 9, 1, tzinfo=timezone.utc)
+    with pytest.raises(QuoteFreshnessError, match="stale"):
+        verify_exchange_quote_timestamp(first[0]["ce"]["quote_timestamp"], now=now)
+    with pytest.raises(QuoteFreshnessError, match="missing"):
+        verify_exchange_quote_timestamp(second[0]["ce"]["quote_timestamp"], now=now)
+
     for key in list(store):
         if ":chain:" in key:
             del store[key]
@@ -1155,3 +1165,19 @@ def test_dhan_shared_snapshot_strikes_expiry_and_account_isolation(monkeypatch):
     market_api._dhan_option_rows("NIFTY", [23400])
     assert calls[-2:] == ["optionchain/expirylist", "optionchain"]
     assert len(calls) == 5
+
+
+def test_dhan_concurrent_refresh_owner_blocks_second_process(monkeypatch):
+    from Backend.presentation.api import market_api
+
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_CACHE", {})
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name: None)
+    monkeypatch.setattr(market_api.redis_service, "acquire_lock", lambda *a, **kw: "")
+    monkeypatch.setattr(market_api.redis_service, "release_lock",
+                        lambda *a: pytest.fail("Non-owner released lock"))
+    monkeypatch.setattr(market_api, "_dhan_option_provider_payload",
+                        lambda *a, **kw: pytest.fail("Concurrent refresh reached broker"))
+    with pytest.raises(RuntimeError, match="refresh is already in progress"):
+        market_api._dhan_option_rows("NIFTY", [23400])
