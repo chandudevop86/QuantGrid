@@ -1161,7 +1161,11 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
         analyses = results[symbol].get("strategies", {"single": results[symbol]})
         if any("error" in analysis for analysis in analyses.values()):
             results[symbol]["status"] = "analysis_error"
-        elif any(analysis.get("candles_analyzed", 30) < 30 for analysis in analyses.values()):
+        elif not analyses or any(
+            type(analysis.get("candles_analyzed")) is not int
+            or analysis["candles_analyzed"] < 30
+            for analysis in analyses.values()
+        ):
             results[symbol]["status"] = "insufficient_history"
             # Do not replay a partially executed strategy batch on the same candle.
             _LAST_AUTO_PAPER_INSUFFICIENT[symbol] = latest_candle
