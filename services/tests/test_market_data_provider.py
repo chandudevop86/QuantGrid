@@ -1392,3 +1392,16 @@ def test_dhan_lost_lease_rejects_response(monkeypatch):
     monkeypatch.setattr(api.redis_service, "set_json_if_lock_owner", lambda *a, **kw: pytest.fail("Lost owner published snapshot"))
     with pytest.raises(RuntimeError, match="lease lost"):
         api._dhan_option_rows("NIFTY", [23400])
+
+
+def test_yahoo_finnifty_without_verified_ticker_fails_before_network(monkeypatch):
+    import pytest
+    from Backend.domain.market_data.provider import MarketDataProviderError
+    from Backend.infrastructure.market_data import yahoo_provider
+
+    def unexpected_request(*args, **kwargs):
+        pytest.fail("Unsupported FINNIFTY must not reach Yahoo")
+
+    monkeypatch.setattr(yahoo_provider, "urlopen", unexpected_request)
+    with pytest.raises(MarketDataProviderError, match="no verified FINNIFTY ticker"):
+        yahoo_provider.YahooProvider().get_candles("FINNIFTY", "1m", "5d", 100)
