@@ -375,7 +375,7 @@ def test_dhan_option_rows_honors_shared_redis_cooldown(monkeypatch):
     monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "token")
     market_api._DHAN_OPTION_CACHE.clear()
     market_api._DHAN_OPTION_COOLDOWN_UNTIL = 0.0
-    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name: 120)
+    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name, **kw: 120)
     monkeypatch.setattr(
         market_api,
         "_dhan_option_provider_payload",
@@ -393,7 +393,7 @@ def test_dhan_option_rows_does_not_fetch_when_another_process_owns_lock(monkeypa
     monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "token")
     market_api._DHAN_OPTION_CACHE.clear()
     market_api._DHAN_OPTION_COOLDOWN_UNTIL = 0.0
-    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name: None)
+    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name, **kw: None)
     monkeypatch.setattr(market_api.redis_service, "acquire_lock", lambda name, ttl_seconds: "")
     monkeypatch.setattr(
         market_api,
@@ -1094,9 +1094,10 @@ def test_dhan_production_refresh_fails_closed(monkeypatch, lock_token, spacing, 
     monkeypatch.setenv("QUANTGRID_ENV", "production")
     monkeypatch.setattr(market_api, "_DHAN_OPTION_CACHE", {})
     monkeypatch.setattr(market_api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(market_api.redis_service, "renew_lock", lambda *a, **kw: True)
     monkeypatch.setattr(market_api.redis_service, "acquire_lock", lambda *a, **kw: lock_token)
     monkeypatch.setattr(market_api.redis_service, "cooldown_remaining",
-                        lambda name: spacing if name == "dhan-option-chain-spacing" else None)
+                        lambda name, **kw: spacing if name == "dhan-option-chain-spacing" else None)
     monkeypatch.setattr(market_api.redis_service, "start_cooldown", lambda *a, **kw: write_ok)
     monkeypatch.setattr(market_api.redis_service, "get_json", lambda key: None)
     released = []
@@ -1119,9 +1120,10 @@ def test_dhan_shared_snapshot_strikes_expiry_and_account_isolation(monkeypatch):
     monkeypatch.setattr(market_api, "dhan_credentials", lambda: credentials)
     monkeypatch.setattr(market_api, "_DHAN_OPTION_CACHE", {})
     monkeypatch.setattr(market_api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(market_api.redis_service, "renew_lock", lambda *a, **kw: True)
     monkeypatch.setattr(market_api.redis_service, "acquire_lock", lambda *a, **kw: "owner")
     monkeypatch.setattr(market_api.redis_service, "release_lock", lambda *a: True)
-    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name: None)
+    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name, **kw: None)
     monkeypatch.setattr(market_api.redis_service, "start_cooldown", lambda *a, **kw: True)
     monkeypatch.setattr(market_api.redis_service, "get_json", store.get)
 
@@ -1173,7 +1175,8 @@ def test_dhan_concurrent_refresh_owner_blocks_second_process(monkeypatch):
     monkeypatch.setenv("QUANTGRID_ENV", "production")
     monkeypatch.setattr(market_api, "_DHAN_OPTION_CACHE", {})
     monkeypatch.setattr(market_api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
-    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name: None)
+    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name, **kw: None)
+    monkeypatch.setattr(market_api.redis_service, "renew_lock", lambda *a, **kw: True)
     monkeypatch.setattr(market_api.redis_service, "acquire_lock", lambda *a, **kw: "")
     monkeypatch.setattr(market_api.redis_service, "release_lock",
                         lambda *a: pytest.fail("Non-owner released lock"))
@@ -1230,10 +1233,12 @@ assert service.configure().healthy
 key, lock = sys.argv[1:]
 assert service.get_json(key)["chain"]["23400"]["ce"]["quote_timestamp"] is None
 assert service.acquire_lock(lock, ttl_seconds=20) == ""
+assert not service.renew_lock(lock, "not-owner", ttl_seconds=20)
 assert not service.release_lock(lock, "not-owner")
 """
         subprocess.run([sys.executable, "-c", code, key, lock],
                        env=os.environ.copy(), check=True, timeout=10)
+        assert service.renew_lock(lock, token, ttl_seconds=20)
         assert service.release_lock(lock, token)
         assert service.acquire_lock(lock, ttl_seconds=20)
 
@@ -1299,8 +1304,9 @@ def test_dhan_production_rejects_unusable_snapshot(monkeypatch, empty_chain, pub
     monkeypatch.setenv("QUANTGRID_ENV", "production")
     monkeypatch.setattr(api, "_DHAN_OPTION_CACHE", {})
     monkeypatch.setattr(api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(api.redis_service, "renew_lock", lambda *a, **kw: True)
     monkeypatch.setattr(api.redis_service, "acquire_lock", lambda *a, **kw: "owner")
-    monkeypatch.setattr(api.redis_service, "cooldown_remaining", lambda *a: None)
+    monkeypatch.setattr(api.redis_service, "cooldown_remaining", lambda *a, **kw: None)
     monkeypatch.setattr(api.redis_service, "start_cooldown", lambda *a, **kw: True)
     monkeypatch.setattr(api.redis_service, "get_json", lambda key: "2026-12-31" if ":expiry:" in key else None)
     monkeypatch.setattr(api.redis_service, "set_json", lambda *a, **kw: publish_ok)
@@ -1326,7 +1332,8 @@ def test_dhan_production_ignores_preexisting_local_cache(monkeypatch):
         ("NIFTY", (23400,), identity): (api.monotonic() + 60, [{"strike": 23400}], "2026-12-31"),
     })
     monkeypatch.setattr(api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
-    monkeypatch.setattr(api.redis_service, "cooldown_remaining", lambda *a: None)
+    monkeypatch.setattr(api.redis_service, "cooldown_remaining", lambda *a, **kw: None)
+    monkeypatch.setattr(api.redis_service, "renew_lock", lambda *a, **kw: True)
     monkeypatch.setattr(api.redis_service, "acquire_lock", lambda *a, **kw: None)
     monkeypatch.setattr(api, "_dhan_option_provider_payload", lambda *a: pytest.fail("Unexpected broker request"))
     with pytest.raises(RuntimeError, match="coordination unavailable"):
@@ -1347,3 +1354,33 @@ def test_dhan_nested_error_payload_does_not_crash(payload):
     assert "rejected" in message
     if "data" in payload:
         assert "805" in message
+
+
+def test_dhan_strict_cooldown_failure_blocks_broker(monkeypatch):
+    from Backend.presentation.api import market_api as api
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    def unavailable(name, *, strict=False):
+        assert strict
+        raise RuntimeError("Redis cooldown verification unavailable.")
+    monkeypatch.setattr(api.redis_service, "cooldown_remaining", unavailable)
+    monkeypatch.setattr(api.redis_service, "acquire_lock", lambda *a, **kw: pytest.fail("Unexpected lock"))
+    monkeypatch.setattr(api, "_dhan_option_provider_payload", lambda *a: pytest.fail("Unexpected broker request"))
+    with pytest.raises(RuntimeError, match="cooldown verification unavailable"):
+        api._dhan_option_rows("NIFTY", [23400])
+
+
+def test_dhan_lost_lease_rejects_response(monkeypatch):
+    from Backend.presentation.api import market_api as api
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setattr(api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(api.redis_service, "cooldown_remaining", lambda *a, **kw: None)
+    monkeypatch.setattr(api.redis_service, "acquire_lock", lambda *a, **kw: "owner")
+    monkeypatch.setattr(api.redis_service, "release_lock", lambda *a: True)
+    monkeypatch.setattr(api.redis_service, "start_cooldown", lambda *a, **kw: True)
+    monkeypatch.setattr(api.redis_service, "get_json", lambda key: "2026-12-31" if ":expiry:" in key else None)
+    ownership = iter([True, True, False])
+    monkeypatch.setattr(api.redis_service, "renew_lock", lambda *a, **kw: next(ownership))
+    monkeypatch.setattr(api, "_dhan_option_provider_payload", lambda *a: {"status": "success", "data": {"oc": {"23400": {"ce": {"last_price": 100}}}}})
+    monkeypatch.setattr(api.redis_service, "set_json", lambda *a, **kw: pytest.fail("Lost owner published snapshot"))
+    with pytest.raises(RuntimeError, match="lease lost"):
+        api._dhan_option_rows("NIFTY", [23400])
