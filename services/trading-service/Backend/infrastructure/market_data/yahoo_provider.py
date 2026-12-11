@@ -44,6 +44,8 @@ class YahooProvider(MarketDataProvider):
         return YAHOO_SYMBOLS.get(normalized, symbol.upper())
 
     def fetch_chart(self, symbol: str, *, interval: str = "1m", period: str = "1d") -> dict[str, Any]:
+        if symbol.upper().replace(" ", "").replace("-", "_") in {"FINNIFTY", "NIFTY_FIN_SERVICE"}:
+            raise MarketDataProviderError("Yahoo fallback has no verified FINNIFTY ticker.")
         self.mark_fetch()
         yahoo_symbol = self.normalize_symbol(symbol)
         params = urlencode({"range": period, "interval": interval, "includePrePost": "false"})

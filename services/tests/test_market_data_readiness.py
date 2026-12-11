@@ -78,3 +78,38 @@ def test_live_session_accepts_recent_candle_for_execution():
     assert result["healthy"] is True
     assert result["execution_fresh"] is True
     assert result["reason"] == "live_feed_fresh"
+
+
+def test_exact_close_disables_execution_and_requires_final_candle():
+    settings = CandleValidationSettings(holidays=set())
+    close = datetime(2026, 12, 9, 15, 30, tzinfo=IST)
+    final = close - timedelta(minutes=1)
+    before = stored_market_data_readiness(final, now=close - timedelta(seconds=1), settings=settings)
+    assert before["execution_fresh"] is True
+    for offset in (0, 1, 70):
+        now = close + timedelta(seconds=offset)
+        missing = stored_market_data_readiness(final - timedelta(minutes=1), now=now, settings=settings)
+        assert missing["healthy"] is False
+        assert missing["execution_fresh"] is False
+        assert missing["reason"] == "completed_session_stale"
+        current = stored_market_data_readiness(final, now=now, settings=settings)
+        assert current["healthy"] is True
+        assert current["execution_fresh"] is False
+        assert current["market_live"] is False
+
+
+def test_completed_session_rejects_future_and_after_close_candles():
+    settings = CandleValidationSettings(holidays=set())
+    close = datetime(2026, 12, 9, 15, 30, tzinfo=IST)
+    for latest in (close + timedelta(minutes=1), close + timedelta(hours=1)):
+        result = stored_market_data_readiness(latest, now=close + timedelta(minutes=2), settings=settings)
+        assert result["healthy"] is False
+        assert result["execution_fresh"] is False
+
+
+def test_open_boundary_does_not_accept_previous_session_for_execution():
+    settings = CandleValidationSettings(holidays=set())
+    opening = datetime(2026, 12, 9, 9, 15, tzinfo=IST)
+    latest = datetime(2026, 12, 8, 15, 29, tzinfo=IST)
+    for now in (opening - timedelta(seconds=1), opening):
+        assert stored_market_data_readiness(latest, now=now, settings=settings)["execution_fresh"] is False
