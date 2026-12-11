@@ -1094,3 +1094,31 @@ def test_yahoo_finnifty_without_verified_ticker_fails_before_network(monkeypatch
     monkeypatch.setattr(yahoo_provider, "urlopen", unexpected_request)
     with pytest.raises(MarketDataProviderError, match="no verified FINNIFTY ticker"):
         yahoo_provider.YahooProvider().get_candles("FINNIFTY", "1m", "5d", 100)
+
+
+@pytest.mark.parametrize("raw,reason", [
+    ({"status": "failure", "remarks": "private detail"}, "reported failure"),
+    ({"status": "failure", "remarks": {"error_code": "DH-902", "error_message": "private detail"}}, "DH-902: Data API plan required"),
+    ({"data": {}}, "no usable candles"),
+    ({"data": {"timestamp": ["invalid"]}}, "malformed"),
+])
+def test_dhan_failed_history_does_not_mark_fetch(monkeypatch, raw, reason):
+    from Backend.infrastructure.market_data import dhan_provider as module
+    provider = module.DhanProvider()
+    monkeypatch.setattr(provider, "_require_configured", lambda: None)
+    monkeypatch.setattr(provider, "resolve_instrument", lambda symbol: {"security_id": "27", "exchange_segment": "IDX_I"})
+    monkeypatch.setattr(module, "dhan_sdk_client", lambda: SimpleNamespace(intraday_minute_data=lambda **kwargs: raw))
+    monkeypatch.setattr(provider, "mark_fetch", lambda: pytest.fail("failed response marked fresh"))
+    with pytest.raises(module.MarketDataProviderError, match=reason):
+        provider.get_candles("FINNIFTY", "1m", "5d", 30)
+
+
+def test_dhan_ohlc_validation_and_index_segment(monkeypatch):
+    from Backend.infrastructure.market_data import dhan_provider as module
+    assert module._valid_ohlc(dict(open=100, high=102, low=99, close=101))
+    for row in (dict(open=0, high=102, low=99, close=101),
+                dict(open=100, high=98, low=99, close=101),
+                dict(open=100, high=float("inf"), low=99, close=101)):
+        assert not module._valid_ohlc(row)
+    monkeypatch.delenv("DHAN_EXCHANGE_SEGMENT_FINNIFTY", raising=False)
+    assert module._exchange_segment("FINNIFTY") == "IDX_I"

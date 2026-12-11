@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 from datetime import datetime, time, timedelta
 from typing import Any, Iterable
@@ -282,9 +283,20 @@ class DhanProvider(EnvConfiguredProvider):
             oi=False,
         )
 
+        if isinstance(raw, dict) and str(raw.get("status", "")).lower() in {"failure", "failed", "error"}:
+            remarks = raw.get("remarks")
+            code = remarks.get("error_code") if isinstance(remarks, dict) else None
+            if str(code or raw.get("error_code") or "").upper() == "DH-902":
+                raise MarketDataProviderError("Dhan historical API DH-902: Data API plan required.")
+            raise MarketDataProviderError("Dhan historical API reported failure.")
+        try:
+            candles = _normalize_candles(symbol, raw)
+        except (TypeError, ValueError, OverflowError, OSError):
+            raise MarketDataProviderError("Dhan historical response malformed.") from None
+        candles = [row for row in candles if _valid_ohlc(row)]
+        if not candles:
+            raise MarketDataProviderError("Dhan historical response contained no usable candles.")
         self.mark_fetch()
-
-        candles = _normalize_candles(symbol, raw)
 
         candles.sort(
             key=lambda c: c["timestamp"]
@@ -353,6 +365,8 @@ def _exchange_segment(symbol: str | None = None) -> str:
             return value
     
     
+    if symbol and symbol.upper() in INDEX_SPOT_SYMBOLS:
+        return "IDX_I"
     return os.getenv("DHAN_MARKET_EXCHANGE_SEGMENT", "NSE")
     
 def _period_days(period: str) -> int:
@@ -405,6 +419,14 @@ def _extract_quote(raw: Any, security_id: str) -> dict[str, Any]:
                 return found
 
     return {}
+
+def _valid_ohlc(row: dict[str, Any]) -> bool:
+    values = [row.get(key) for key in ("open", "high", "low", "close")]
+    if not all(isinstance(value, (int, float)) and math.isfinite(value) and value > 0 for value in values):
+        return False
+    opening, high, low, closing = values
+    return low <= min(opening, closing) <= max(opening, closing) <= high
+
 
 def _normalize_candles(symbol: str, raw: Any) -> list[dict[str, Any]]:
     data = raw.get("data", raw) if isinstance(raw, dict) else raw
