@@ -1141,7 +1141,7 @@ def test_dhan_shared_snapshot_strikes_expiry_and_account_isolation(monkeypatch):
             "23450": {"ce": {"last_price": 80}},
         }}}
 
-    monkeypatch.setattr(market_api.redis_service, "set_json", save)
+    monkeypatch.setattr(market_api.redis_service, "set_json_if_lock_owner", lambda name, token, key, value, **kw: save(key, value, **kw))
     monkeypatch.setattr(market_api, "_dhan_option_provider_payload", provider)
     first, _ = market_api._dhan_option_rows("NIFTY", [23400])
     second, _ = market_api._dhan_option_rows("NIFTY", [23450])
@@ -1239,7 +1239,15 @@ assert not service.release_lock(lock, "not-owner")
         subprocess.run([sys.executable, "-c", code, key, lock],
                        env=os.environ.copy(), check=True, timeout=10)
         assert service.renew_lock(lock, token, ttl_seconds=20)
+        assert service.set_json_if_lock_owner(lock, token, key, {"owner": "first"}, ttl_seconds=15)
         assert service.release_lock(lock, token)
+        replacement = service.acquire_lock(lock, ttl_seconds=20)
+        assert replacement
+        assert service.set_json_if_lock_owner(lock, replacement, key, {"owner": "second"}, ttl_seconds=15)
+        assert not service.set_json_if_lock_owner(lock, token, key, {"owner": "stale"}, ttl_seconds=15)
+        assert service.get_json(key) == {"owner": "second"}
+        assert not service.renew_lock(lock, token, ttl_seconds=20)
+        assert service.release_lock(lock, replacement)
         assert service.acquire_lock(lock, ttl_seconds=20)
 
         # Independent interpreters exercise the real market API retrieval path.
@@ -1309,7 +1317,7 @@ def test_dhan_production_rejects_unusable_snapshot(monkeypatch, empty_chain, pub
     monkeypatch.setattr(api.redis_service, "cooldown_remaining", lambda *a, **kw: None)
     monkeypatch.setattr(api.redis_service, "start_cooldown", lambda *a, **kw: True)
     monkeypatch.setattr(api.redis_service, "get_json", lambda key: "2026-12-31" if ":expiry:" in key else None)
-    monkeypatch.setattr(api.redis_service, "set_json", lambda *a, **kw: publish_ok)
+    monkeypatch.setattr(api.redis_service, "set_json_if_lock_owner", lambda *a, **kw: publish_ok)
     released = []
     monkeypatch.setattr(api.redis_service, "release_lock", lambda name, token: released.append(token))
     chain = {} if empty_chain else {"23400": {"ce": {"last_price": 100}}}
@@ -1381,6 +1389,6 @@ def test_dhan_lost_lease_rejects_response(monkeypatch):
     ownership = iter([True, True, False])
     monkeypatch.setattr(api.redis_service, "renew_lock", lambda *a, **kw: next(ownership))
     monkeypatch.setattr(api, "_dhan_option_provider_payload", lambda *a: {"status": "success", "data": {"oc": {"23400": {"ce": {"last_price": 100}}}}})
-    monkeypatch.setattr(api.redis_service, "set_json", lambda *a, **kw: pytest.fail("Lost owner published snapshot"))
+    monkeypatch.setattr(api.redis_service, "set_json_if_lock_owner", lambda *a, **kw: pytest.fail("Lost owner published snapshot"))
     with pytest.raises(RuntimeError, match="lease lost"):
         api._dhan_option_rows("NIFTY", [23400])
