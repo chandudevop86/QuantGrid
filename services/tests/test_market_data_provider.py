@@ -375,7 +375,7 @@ def test_dhan_option_rows_honors_shared_redis_cooldown(monkeypatch):
     monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "token")
     market_api._DHAN_OPTION_CACHE.clear()
     market_api._DHAN_OPTION_COOLDOWN_UNTIL = 0.0
-    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name: 120)
+    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name, **kw: 120)
     monkeypatch.setattr(
         market_api,
         "_dhan_option_provider_payload",
@@ -393,7 +393,7 @@ def test_dhan_option_rows_does_not_fetch_when_another_process_owns_lock(monkeypa
     monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "token")
     market_api._DHAN_OPTION_CACHE.clear()
     market_api._DHAN_OPTION_COOLDOWN_UNTIL = 0.0
-    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name: None)
+    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name, **kw: None)
     monkeypatch.setattr(market_api.redis_service, "acquire_lock", lambda name, ttl_seconds: "")
     monkeypatch.setattr(
         market_api,
@@ -1081,6 +1081,317 @@ def test_dhan_error_806_refers_to_entitlement_not_invalid_token():
     assert "do not buy the plan again" in message
     assert "profile identity could not be confirmed" in message
     assert "invalid credential pair" not in message
+
+
+@pytest.mark.parametrize("lock_token,spacing,write_ok,reason", [
+    (None, None, True, "coordination unavailable"),
+    ("owner", 4, True, "request spacing active"),
+    ("owner", None, False, "coordination unavailable"),
+])
+def test_dhan_production_refresh_fails_closed(monkeypatch, lock_token, spacing, write_ok, reason):
+    from Backend.presentation.api import market_api
+
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_CACHE", {})
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(market_api.redis_service, "renew_lock", lambda *a, **kw: True)
+    monkeypatch.setattr(market_api.redis_service, "acquire_lock", lambda *a, **kw: lock_token)
+    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining",
+                        lambda name, **kw: spacing if name == "dhan-option-chain-spacing" else None)
+    monkeypatch.setattr(market_api.redis_service, "start_cooldown", lambda *a, **kw: write_ok)
+    monkeypatch.setattr(market_api.redis_service, "get_json", lambda key: None)
+    released = []
+    monkeypatch.setattr(market_api.redis_service, "release_lock", lambda name, token: released.append(token))
+    monkeypatch.setattr(market_api, "_dhan_option_provider_payload",
+                        lambda *a, **kw: pytest.fail("Blocked request reached Dhan"))
+
+    with pytest.raises(RuntimeError, match=reason):
+        market_api._dhan_option_rows("NIFTY", [23400])
+    assert released == ([lock_token] if lock_token else [])
+
+
+def test_dhan_shared_snapshot_strikes_expiry_and_account_isolation(monkeypatch):
+    from Backend.presentation.api import market_api
+
+    store = {}
+    calls = []
+    credentials = {"client_id": "account-a", "access_token": "test-a"}
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setattr(market_api, "dhan_credentials", lambda: credentials)
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_CACHE", {})
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(market_api.redis_service, "renew_lock", lambda *a, **kw: True)
+    monkeypatch.setattr(market_api.redis_service, "acquire_lock", lambda *a, **kw: "owner")
+    monkeypatch.setattr(market_api.redis_service, "release_lock", lambda *a: True)
+    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name, **kw: None)
+    monkeypatch.setattr(market_api.redis_service, "start_cooldown", lambda *a, **kw: True)
+    monkeypatch.setattr(market_api.redis_service, "get_json", store.get)
+
+    def save(key, value, *, ttl_seconds):
+        assert ttl_seconds == (15 if ":chain:" in key else 60)
+        store[key] = value
+        return True
+
+    def provider(path, body):
+        calls.append(path)
+        if path.endswith("expirylist"):
+            return {"status": "success", "data": ["2026-12-31"]}
+        return {"status": "success", "data": {"oc": {
+            "23400": {"ce": {"last_price": 100, "quote_timestamp": "2026-12-10T09:00:00Z"}},
+            "23450": {"ce": {"last_price": 80}},
+        }}}
+
+    monkeypatch.setattr(market_api.redis_service, "set_json_if_lock_owner", lambda name, token, key, value, **kw: save(key, value, **kw))
+    monkeypatch.setattr(market_api, "_dhan_option_provider_payload", provider)
+    first, _ = market_api._dhan_option_rows("NIFTY", [23400])
+    second, _ = market_api._dhan_option_rows("NIFTY", [23450])
+    assert len(calls) == 2
+    assert first[0]["ce"]["quote_timestamp"] == "2026-12-10T09:00:00Z"
+    assert second[0]["ce"]["quote_timestamp"] is None
+    from datetime import datetime, timezone
+    from Backend.application.options.quote_freshness import (
+        QuoteFreshnessError, verify_exchange_quote_timestamp,
+    )
+    now = datetime(2026, 12, 10, 9, 1, tzinfo=timezone.utc)
+    with pytest.raises(QuoteFreshnessError, match="stale"):
+        verify_exchange_quote_timestamp(first[0]["ce"]["quote_timestamp"], now=now)
+    with pytest.raises(QuoteFreshnessError, match="missing"):
+        verify_exchange_quote_timestamp(second[0]["ce"]["quote_timestamp"], now=now)
+
+    for key in list(store):
+        if ":chain:" in key:
+            del store[key]
+    market_api._dhan_option_rows("NIFTY", [23400])
+    assert calls == ["optionchain/expirylist", "optionchain", "optionchain"]
+    credentials.update(client_id="account-b", access_token="test-b")
+    market_api._dhan_option_rows("NIFTY", [23400])
+    assert calls[-2:] == ["optionchain/expirylist", "optionchain"]
+    assert len(calls) == 5
+
+
+def test_dhan_concurrent_refresh_owner_blocks_second_process(monkeypatch):
+    from Backend.presentation.api import market_api
+
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_CACHE", {})
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(market_api.redis_service, "cooldown_remaining", lambda name, **kw: None)
+    monkeypatch.setattr(market_api.redis_service, "renew_lock", lambda *a, **kw: True)
+    monkeypatch.setattr(market_api.redis_service, "acquire_lock", lambda *a, **kw: "")
+    monkeypatch.setattr(market_api.redis_service, "release_lock",
+                        lambda *a: pytest.fail("Non-owner released lock"))
+    monkeypatch.setattr(market_api, "_dhan_option_provider_payload",
+                        lambda *a, **kw: pytest.fail("Concurrent refresh reached broker"))
+    with pytest.raises(RuntimeError, match="refresh is already in progress"):
+        market_api._dhan_option_rows("NIFTY", [23400])
+
+
+def test_dhan_redis_cross_process_snapshot_and_lock(monkeypatch):
+    import os
+    import shutil
+    import socket
+    import subprocess
+    import sys
+    import time
+    import uuid
+    from pathlib import Path
+    from Backend.application.redis_service import RedisService
+
+    executable = shutil.which("redis-server")
+    if not executable:
+        if os.getenv("QUANTGRID_REQUIRE_REDIS_TEST") == "1":
+            pytest.fail("Mandatory Redis integration dependency missing")
+        pytest.skip("redis-server executable required for real Redis integration")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = subprocess.Popen(
+        [executable, "--bind", "127.0.0.1", "--port", str(port),
+         "--save", "", "--appendonly", "no"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        monkeypatch.setenv("REDIS_URL", f"redis://127.0.0.1:{port}/0")
+        service = RedisService()
+        for _ in range(50):
+            if service.configure().healthy:
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("isolated Redis server failed to start")
+        key = "test:chain:" + uuid.uuid4().hex
+        lock = "test:refresh:" + uuid.uuid4().hex
+        token = service.acquire_lock(lock, ttl_seconds=20)
+        assert token
+        assert service.set_json(key, {"chain": {"23400": {"ce": {"quote_timestamp": None}}}},
+                                ttl_seconds=15)
+        code = """
+import sys
+from Backend.application.redis_service import RedisService
+service = RedisService()
+assert service.configure().healthy
+key, lock = sys.argv[1:]
+assert service.get_json(key)["chain"]["23400"]["ce"]["quote_timestamp"] is None
+assert service.acquire_lock(lock, ttl_seconds=20) == ""
+assert not service.renew_lock(lock, "not-owner", ttl_seconds=20)
+assert not service.release_lock(lock, "not-owner")
+"""
+        subprocess.run([sys.executable, "-c", code, key, lock],
+                       env=os.environ.copy(), check=True, timeout=10)
+        assert service.renew_lock(lock, token, ttl_seconds=20)
+        assert service.set_json_if_lock_owner(lock, token, key, {"owner": "first"}, ttl_seconds=15)
+        assert service.release_lock(lock, token)
+        replacement = service.acquire_lock(lock, ttl_seconds=20)
+        assert replacement
+        assert service.set_json_if_lock_owner(lock, replacement, key, {"owner": "second"}, ttl_seconds=15)
+        assert not service.set_json_if_lock_owner(lock, token, key, {"owner": "stale"}, ttl_seconds=15)
+        assert service.get_json(key) == {"owner": "second"}
+        assert not service.renew_lock(lock, token, ttl_seconds=20)
+        assert service.release_lock(lock, replacement)
+        assert service.acquire_lock(lock, ttl_seconds=20)
+
+        # Independent interpreters exercise the real market API retrieval path.
+        broker_code = """
+import sys
+from datetime import datetime, timezone
+from Backend.presentation.api import market_api as api
+from Backend.application.options.quote_freshness import (
+    QuoteFreshnessError, verify_exchange_quote_timestamp,
+)
+role = sys.argv[1]
+api.dhan_credentials = lambda: {"client_id": "integration-account", "access_token": "integration-placeholder"}
+assert api.redis_service.configure().healthy
+calls = []
+def provider(path, body):
+    assert role == "producer", "consumer made a duplicate broker request"
+    calls.append(path)
+    if path.endswith("expirylist"):
+        return {"status": "success", "data": ["2026-12-31"]}
+    return {"status": "success", "data": {"oc": {
+        "23400": {"ce": {"last_price": 100, "quote_timestamp": "2026-12-10T09:00:00Z"}},
+        "23450": {"ce": {"last_price": 80}},
+    }}}
+api._dhan_option_provider_payload = provider
+if role == "producer":
+    rows, expiry = api._dhan_option_rows("NIFTY", [23400])
+    assert calls == ["optionchain/expirylist", "optionchain"]
+    assert rows[0]["ce"]["quote_timestamp"] == "2026-12-10T09:00:00Z"
+else:
+    rows, expiry = api._dhan_option_rows("NIFTY", [23400, 23450])
+    assert not calls
+    assert rows[0]["ce"]["ltp"] == 100
+    assert rows[1]["ce"]["ltp"] == 80
+    now = datetime(2026, 12, 10, 9, 1, tzinfo=timezone.utc)
+    for row, reason in zip(rows, ("stale", "missing")):
+        try:
+            verify_exchange_quote_timestamp(row["ce"]["quote_timestamp"], now=now)
+        except QuoteFreshnessError as exc:
+            assert reason in str(exc)
+        else:
+            raise AssertionError("unsafe cached quote accepted")
+assert expiry == "2026-12-31"
+"""
+        service_root = Path(__file__).resolve().parents[1] / "trading-service"
+        child_env = os.environ.copy()
+        child_env["PYTHONPATH"] = os.pathsep.join([str(service_root), child_env.get("PYTHONPATH", "")])
+        for role in ("producer", "consumer"):
+            subprocess.run([sys.executable, "-c", broker_code, role],
+                           cwd=service_root, env=child_env, check=True, timeout=20)
+    finally:
+        server.terminate()
+        server.wait(timeout=10)
+
+
+@pytest.mark.parametrize("empty_chain,publish_ok,reason", [
+    (True, True, "empty option-chain"),
+    (False, False, "snapshot publication failed"),
+])
+def test_dhan_production_rejects_unusable_snapshot(monkeypatch, empty_chain, publish_ok, reason):
+    from Backend.presentation.api import market_api as api
+
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setattr(api, "_DHAN_OPTION_CACHE", {})
+    monkeypatch.setattr(api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(api.redis_service, "renew_lock", lambda *a, **kw: True)
+    monkeypatch.setattr(api.redis_service, "acquire_lock", lambda *a, **kw: "owner")
+    monkeypatch.setattr(api.redis_service, "cooldown_remaining", lambda *a, **kw: None)
+    monkeypatch.setattr(api.redis_service, "start_cooldown", lambda *a, **kw: True)
+    monkeypatch.setattr(api.redis_service, "get_json", lambda key: "2026-12-31" if ":expiry:" in key else None)
+    monkeypatch.setattr(api.redis_service, "set_json_if_lock_owner", lambda *a, **kw: publish_ok)
+    released = []
+    monkeypatch.setattr(api.redis_service, "release_lock", lambda name, token: released.append(token))
+    chain = {} if empty_chain else {"23400": {"ce": {"last_price": 100}}}
+    monkeypatch.setattr(api, "_dhan_option_provider_payload",
+                        lambda *a: {"status": "success", "data": {"oc": chain}})
+    with pytest.raises(RuntimeError, match=reason):
+        api._dhan_option_rows("NIFTY", [23400])
+    assert released == ["owner"]
+    assert not api._DHAN_OPTION_CACHE
+
+
+def test_dhan_production_ignores_preexisting_local_cache(monkeypatch):
+    import hashlib
+    from Backend.presentation.api import market_api as api
+
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setattr(api, "dhan_credentials", lambda: {"client_id": "test", "access_token": "placeholder"})
+    identity = hashlib.sha256(b"test\x00placeholder").hexdigest()
+    monkeypatch.setattr(api, "_DHAN_OPTION_CACHE", {
+        ("NIFTY", (23400,), identity): (api.monotonic() + 60, [{"strike": 23400}], "2026-12-31"),
+    })
+    monkeypatch.setattr(api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(api.redis_service, "cooldown_remaining", lambda *a, **kw: None)
+    monkeypatch.setattr(api.redis_service, "renew_lock", lambda *a, **kw: True)
+    monkeypatch.setattr(api.redis_service, "acquire_lock", lambda *a, **kw: None)
+    monkeypatch.setattr(api, "_dhan_option_provider_payload", lambda *a: pytest.fail("Unexpected broker request"))
+    with pytest.raises(RuntimeError, match="coordination unavailable"):
+        api._dhan_option_rows("NIFTY", [23400])
+
+
+@pytest.mark.parametrize("payload", [
+    {"status": "failure", "remarks": {"details": {"reason": "unavailable"}}},
+    {"status": "failure", "remarks": {"details": ["unavailable"]}},
+    {"status": "failure", "data": {"details": {"reason": "unavailable"}, "805": "Too many requests"}},
+    {"status": "failure", "data": {"details": ["unavailable"], "805": "Too many requests"}},
+])
+def test_dhan_nested_error_payload_does_not_crash(payload):
+    from Backend.presentation.api.market_api import _dhan_failure_message
+
+    message = _dhan_failure_message(payload)
+    assert isinstance(message, str)
+    assert "rejected" in message
+    if "data" in payload:
+        assert "805" in message
+
+
+def test_dhan_strict_cooldown_failure_blocks_broker(monkeypatch):
+    from Backend.presentation.api import market_api as api
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    def unavailable(name, *, strict=False):
+        assert strict
+        raise RuntimeError("Redis cooldown verification unavailable.")
+    monkeypatch.setattr(api.redis_service, "cooldown_remaining", unavailable)
+    monkeypatch.setattr(api.redis_service, "acquire_lock", lambda *a, **kw: pytest.fail("Unexpected lock"))
+    monkeypatch.setattr(api, "_dhan_option_provider_payload", lambda *a: pytest.fail("Unexpected broker request"))
+    with pytest.raises(RuntimeError, match="cooldown verification unavailable"):
+        api._dhan_option_rows("NIFTY", [23400])
+
+
+def test_dhan_lost_lease_rejects_response(monkeypatch):
+    from Backend.presentation.api import market_api as api
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setattr(api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(api.redis_service, "cooldown_remaining", lambda *a, **kw: None)
+    monkeypatch.setattr(api.redis_service, "acquire_lock", lambda *a, **kw: "owner")
+    monkeypatch.setattr(api.redis_service, "release_lock", lambda *a: True)
+    monkeypatch.setattr(api.redis_service, "start_cooldown", lambda *a, **kw: True)
+    monkeypatch.setattr(api.redis_service, "get_json", lambda key: "2026-12-31" if ":expiry:" in key else None)
+    ownership = iter([True, True, False])
+    monkeypatch.setattr(api.redis_service, "renew_lock", lambda *a, **kw: next(ownership))
+    monkeypatch.setattr(api, "_dhan_option_provider_payload", lambda *a: {"status": "success", "data": {"oc": {"23400": {"ce": {"last_price": 100}}}}})
+    monkeypatch.setattr(api.redis_service, "set_json_if_lock_owner", lambda *a, **kw: pytest.fail("Lost owner published snapshot"))
+    with pytest.raises(RuntimeError, match="lease lost"):
+        api._dhan_option_rows("NIFTY", [23400])
 
 
 def test_yahoo_finnifty_without_verified_ticker_fails_before_network(monkeypatch):

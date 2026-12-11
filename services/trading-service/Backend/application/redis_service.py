@@ -176,15 +176,21 @@ class RedisService:
             self._mark_connection_failed()
             return False
 
-    def cooldown_remaining(self, name: str) -> int | None:
+    def cooldown_remaining(self, name: str, *, strict: bool = False) -> int | None:
         if not self._ensure_connected() or self.client is None:
+            if strict:
+                raise RuntimeError("Redis cooldown verification unavailable.")
             return None
         try:
             ttl = int(self.client.ttl(f"{self.COOLDOWN_KEY_PREFIX}{name}"))
-            return ttl if ttl > 0 else None
+            if strict and ttl == -1:
+                raise RuntimeError("Redis cooldown has no expiration.")
+            return max(1, ttl) if ttl >= 0 else None
         except Exception as exc:
             logger.warning("redis_cooldown_read_failed", extra={"name": name, "error_type": exc.__class__.__name__})
             self._mark_connection_failed()
+            if strict:
+                raise RuntimeError("Redis cooldown verification unavailable.") from None
             return None
 
     def acquire_lock(self, name: str, *, ttl_seconds: int) -> str | None:
@@ -204,6 +210,34 @@ class RedisService:
             logger.warning("redis_lock_acquire_failed", extra={"name": name, "error_type": exc.__class__.__name__})
             self._mark_connection_failed()
             return None
+
+    def set_json_if_lock_owner(
+        self, name: str, token: str, key: str, payload: Any, *, ttl_seconds: int
+    ) -> bool:
+        if not token or not self._ensure_connected() or self.client is None:
+            return False
+        script = (
+            "if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end "
+            "redis.call('set', KEYS[2], ARGV[2], 'EX', ARGV[3]); return 1"
+        )
+        try:
+            return bool(self.client.eval(
+                script, 2, f"{self.LOCK_KEY_PREFIX}{name}", key,
+                token, json.dumps(payload, default=str), max(1, int(ttl_seconds)),
+            ))
+        except Exception:
+            self._mark_connection_failed()
+            return False
+
+    def renew_lock(self, name: str, token: str, *, ttl_seconds: int) -> bool:
+        if not token or not self._ensure_connected() or self.client is None:
+            return False
+        script = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end"
+        try:
+            return bool(self.client.eval(script, 1, f"{self.LOCK_KEY_PREFIX}{name}", token, max(1, ttl_seconds)))
+        except Exception:
+            self._mark_connection_failed()
+            return False
 
     def release_lock(self, name: str, token: str) -> bool:
         if self.client is None or not token:

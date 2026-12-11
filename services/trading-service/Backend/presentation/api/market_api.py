@@ -342,8 +342,8 @@ def _dhan_option_payload(path: str, body: dict[str, Any]) -> dict[str, Any]:
 
 def _dhan_data_error_code(detail: str | None) -> str | None:
     """Recognize Dhan's documented Data API codes; never infer entitlement."""
-    match = re.search(r"\b(806|807|808|809|810)\b", str(detail or ""))
-    return match.group(1) if match else None
+    match = re.search(r"\b(DH-902|805|806|807|808|809|810)\b", str(detail or ""), re.IGNORECASE)
+    return match.group(1).upper() if match else None
 
 
 def _dhan_option_auth_guidance(
@@ -352,6 +352,7 @@ def _dhan_option_auth_guidance(
     """Give code-specific operator advice without returning stored secrets."""
     error_code = _dhan_data_error_code(detail)
     advice = {
+        "DH-902": "Dhan Data API plan required (DH-902). Verify entitlement for the same account.",
         "806": (
             "Dhan reports that Data APIs are not subscribed (806). If the Dhan "
             "dashboard already shows an active subscription, contact Dhan support "
@@ -433,7 +434,7 @@ def _dhan_failure_message(payload: Any) -> str | None:
             return f"Dhan option-chain API rejected the request ({code}): {message}"
         if message:
             return f"Dhan option-chain API rejected the request: {message}"
-        if remarks and all(value in {None, ""} for value in remarks.values()):
+        if remarks and all(value is None or value == "" for value in remarks.values()):
             return (
                 "Dhan option-chain API rejected the request without an error message. "
                 "Profile login can still pass in this state; verify that Dhan Data APIs / "
@@ -453,7 +454,7 @@ def _dhan_failure_message(payload: Any) -> str | None:
         provider_errors = [
             (str(error_code), str(error_message).strip())
             for error_code, error_message in data.items()
-            if error_message not in {None, ""} and not isinstance(error_message, (dict, list))
+            if not isinstance(error_message, (dict, list)) and error_message is not None and error_message != ""
         ]
         if provider_errors:
             details = "; ".join(f"{error_code}: {error_message}" for error_code, error_message in provider_errors)
@@ -489,7 +490,7 @@ def _option_chain_diagnostics(message: str | None, *, provider: str = Provider.D
             "A profile success and active subscription do not verify the Option Chain credential pair.",
             "Never paste tokens or credentials into logs or support tickets.",
         ]
-    elif provider_error_code == "806":
+    elif provider_error_code in {"806", "DH-902"}:
         code = "dhan_data_api_entitlement_rejected"
         likely_causes = [
             "Dhan reports Data APIs are not subscribed for the credentialed account.",
@@ -512,7 +513,7 @@ def _option_chain_diagnostics(message: str | None, *, provider: str = Provider.D
         suggested_actions = [
             "Verify or securely refresh the affected credential used by the QuantGrid API service."
         ]
-    elif "429" in lower or "too many requests" in lower or "cooldown" in lower:
+    elif provider_error_code == "805" or "429" in lower or "too many requests" in lower or "cooldown" in lower:
         code = "dhan_rate_limited"
         likely_causes = ["Dhan Option Chain request frequency exceeded the provider limit."]
         suggested_actions = [
@@ -727,43 +728,106 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
     identity = "\0".join((credentials["client_id"] or "", credentials["access_token"] or ""))
     credential_key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     cache_key = (symbol.upper(), tuple(strikes), credential_key)
+    snapshot_key = f"quantgrid:dhan:chain:v1:{credential_key}:{symbol.upper()}"
+    expiry_key = f"quantgrid:dhan:expiry:v1:{credential_key}:{symbol.upper()}"
 
+    production = os.getenv("QUANTGRID_ENV", "").strip().lower() == "production"
     with _DHAN_OPTION_LOCK:
         now = monotonic()
-        shared_remaining = redis_service.cooldown_remaining(_DHAN_OPTION_COOLDOWN_NAME)
+        shared_remaining = redis_service.cooldown_remaining(_DHAN_OPTION_COOLDOWN_NAME, strict=production)
         if shared_remaining:
             _DHAN_OPTION_COOLDOWN_UNTIL = max(_DHAN_OPTION_COOLDOWN_UNTIL, now + shared_remaining)
         if now < _DHAN_OPTION_COOLDOWN_UNTIL:
             remaining = max(1, math.ceil(_DHAN_OPTION_COOLDOWN_UNTIL - now))
             raise RuntimeError(f"Dhan option-chain cooldown is active. Retry after {remaining} seconds.")
         cached = _DHAN_OPTION_CACHE.get(cache_key)
-        if cached and now < cached[0]:
+        if not production and cached and now < cached[0]:
             return deepcopy(cached[1]), cached[2]
 
         lock_token = redis_service.acquire_lock(_DHAN_OPTION_FETCH_LOCK_NAME, ttl_seconds=20)
         if lock_token == "":  # nosec B105
             raise RuntimeError("Dhan option-chain refresh is already in progress. Retry after 5 seconds.")
-        try:
-            security_id, exchange_segment = _dhan_underlying(symbol)
-            base_body = {"UnderlyingScrip": security_id, "UnderlyingSeg": exchange_segment}
-            expiry_payload = _dhan_option_provider_payload("optionchain/expirylist", base_body)
-            expiry_values = _dhan_expiry_values(expiry_payload)
-            expiry = next((str(item) for item in expiry_values if item), None)
-            if not expiry:
-                raise RuntimeError("Dhan did not return an option-chain expiry.")
+        if lock_token is None and production:
+            raise RuntimeError("Dhan option-chain coordination unavailable; retry later.")
+        stop_lease = threading.Event()
+        lost_lease = threading.Event()
+        lease_thread = None
 
-            chain_payload = _dhan_option_provider_payload("optionchain", base_body | {"Expiry": expiry})
-            logger.info("Dhan option chain received successfully")
-            option_chain = _dhan_option_chain(chain_payload)
+        def check_lease():
+            if production and (lost_lease.is_set() or not redis_service.renew_lock(
+                _DHAN_OPTION_FETCH_LOCK_NAME, lock_token, ttl_seconds=20
+            )):
+                raise RuntimeError("Dhan option-chain coordination unavailable; lease lost.")
+
+        def maintain_lease():
+            while not stop_lease.wait(5):
+                if not redis_service.renew_lock(_DHAN_OPTION_FETCH_LOCK_NAME, lock_token, ttl_seconds=20):
+                    lost_lease.set()
+                    return
+
+        try:
+            if production:
+                check_lease()
+                lease_thread = threading.Thread(target=maintain_lease, daemon=True)
+                lease_thread.start()
+            snapshot = redis_service.get_json(snapshot_key)
+            if isinstance(snapshot, dict) and isinstance(snapshot.get("chain"), dict) and snapshot["chain"] and isinstance(snapshot.get("expiry"), str):
+                option_chain = snapshot["chain"]
+                expiry = snapshot["expiry"]
+            else:
+                if lock_token:
+                    remaining = redis_service.cooldown_remaining(_DHAN_OPTION_COOLDOWN_NAME, strict=production)
+                    if remaining:
+                        raise RuntimeError(f"Dhan option-chain cooldown is active. Retry after {remaining} seconds.")
+                    spacing = redis_service.cooldown_remaining("dhan-option-chain-spacing", strict=production)
+                    if spacing:
+                        raise RuntimeError(f"Dhan option-chain request spacing active. Retry after {spacing} seconds.")
+                    if not redis_service.start_cooldown("dhan-option-chain-spacing", ttl_seconds=5):
+                        raise RuntimeError("Dhan option-chain coordination unavailable; retry later.")
+                security_id, exchange_segment = _dhan_underlying(symbol)
+                base_body = {"UnderlyingScrip": security_id, "UnderlyingSeg": exchange_segment}
+                expiry = redis_service.get_json(expiry_key)
+                if not isinstance(expiry, str) or not expiry:
+                    check_lease()
+                    expiry_payload = _dhan_option_provider_payload("optionchain/expirylist", base_body)
+                    check_lease()
+                    expiry_values = _dhan_expiry_values(expiry_payload)
+                    expiry = next((str(item) for item in expiry_values if item), None)
+                    if not expiry:
+                        raise RuntimeError("Dhan did not return an option-chain expiry.")
+                    if lock_token:
+                        published = redis_service.set_json_if_lock_owner(
+                            _DHAN_OPTION_FETCH_LOCK_NAME, lock_token, expiry_key, expiry, ttl_seconds=60
+                        )
+                        if production and not published:
+                            raise RuntimeError("Dhan option-chain coordination unavailable; expiry publication failed.")
+                check_lease()
+                chain_payload = _dhan_option_provider_payload("optionchain", base_body | {"Expiry": expiry})
+                check_lease()
+                logger.info("Dhan option chain received successfully")
+                option_chain = _dhan_option_chain(chain_payload)
+                if production and not option_chain:
+                    raise RuntimeError("Dhan returned an empty option-chain snapshot.")
+                if lock_token and option_chain:
+                    published = redis_service.set_json_if_lock_owner(
+                        _DHAN_OPTION_FETCH_LOCK_NAME, lock_token, snapshot_key,
+                        {"chain": option_chain, "expiry": expiry}, ttl_seconds=15
+                    )
+                    if production and not published:
+                        raise RuntimeError("Dhan option-chain coordination unavailable; snapshot publication failed.")
         except Exception as exc:
             detail = str(exc).lower()
-            if "429" in detail or "too many requests" in detail:
+            if _dhan_data_error_code(detail) == "805" or "429" in detail or "too many requests" in detail:
                 cooldown = max(60, int(os.getenv("QUANTGRID_DHAN_429_COOLDOWN_SECONDS", "300")))
                 _DHAN_OPTION_COOLDOWN_UNTIL = monotonic() + cooldown
-                redis_service.start_cooldown(_DHAN_OPTION_COOLDOWN_NAME, ttl_seconds=cooldown)
+                if not redis_service.start_cooldown(_DHAN_OPTION_COOLDOWN_NAME, ttl_seconds=cooldown) and production:
+                    raise RuntimeError("Dhan rate limit reached; shared cooldown publication failed.") from exc
                 raise RuntimeError(f"Dhan rate limit reached; cooldown activated. Retry after {cooldown} seconds.") from exc
             raise
         finally:
+            stop_lease.set()
+            if lease_thread is not None:
+                lease_thread.join()
             if lock_token:
                 redis_service.release_lock(_DHAN_OPTION_FETCH_LOCK_NAME, lock_token)
 
@@ -778,7 +842,8 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
                 "pe": _dhan_leg_payload(put) if isinstance(put, dict) else {},
             })
         ttl = max(15, int(os.getenv("QUANTGRID_OPTION_CHAIN_CACHE_SECONDS", "60")))
-        _DHAN_OPTION_CACHE[cache_key] = (monotonic() + ttl, deepcopy(rows), expiry)
+        if not production and not lock_token:
+            _DHAN_OPTION_CACHE[cache_key] = (monotonic() + ttl, deepcopy(rows), expiry)
         return rows, expiry
 
 
