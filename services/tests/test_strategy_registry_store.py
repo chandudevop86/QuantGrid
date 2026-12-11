@@ -38,3 +38,23 @@ def test_sqlalchemy_registry_store_is_authoritative_for_runtime_metadata(registr
     audit = strategy_registry_store.record_strategy_governance_audit("registered", "amd", {"source": "test"})
     assert audit["strategy"] == "amd"
     assert strategy_registry_store.list_strategy_governance_audit()[0]["details"] == {"source": "test"}
+
+
+def test_registration_audit_is_idempotent_and_configuration_events_preserved(registry_db):
+    strategy_registry_store.upsert_strategy_governance({"name": "amd"})
+    first = strategy_registry_store.record_strategy_governance_audit(
+        "registered", "amd", {"source": "initial"}
+    )
+    for _ in range(10):
+        strategy_registry_store.upsert_strategy_governance({"name": "amd"}, overwrite=False)
+        assert strategy_registry_store.record_strategy_governance_audit(
+            "registered", "AMD", {"source": "repeat"}
+        ) == first
+    for _ in range(2):
+        strategy_registry_store.record_strategy_governance_audit(
+            "configured", "amd", {"enabled": False}
+        )
+    rows = strategy_registry_store.list_strategy_governance_audit()
+    assert len(rows) == 3
+    assert sum(row["event"] == "registered" for row in rows) == 1
+    assert sum(row["event"] == "configured" for row in rows) == 2
