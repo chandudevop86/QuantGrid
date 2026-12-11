@@ -1081,3 +1081,16 @@ def test_dhan_error_806_refers_to_entitlement_not_invalid_token():
     assert "do not buy the plan again" in message
     assert "profile identity could not be confirmed" in message
     assert "invalid credential pair" not in message
+
+
+def test_yahoo_finnifty_without_verified_ticker_fails_before_network(monkeypatch):
+    import pytest
+    from Backend.domain.market_data.provider import MarketDataProviderError
+    from Backend.infrastructure.market_data import yahoo_provider
+
+    def unexpected_request(*args, **kwargs):
+        pytest.fail("Unsupported FINNIFTY must not reach Yahoo")
+
+    monkeypatch.setattr(yahoo_provider, "urlopen", unexpected_request)
+    with pytest.raises(MarketDataProviderError, match="no verified FINNIFTY ticker"):
+        yahoo_provider.YahooProvider().get_candles("FINNIFTY", "1m", "5d", 100)

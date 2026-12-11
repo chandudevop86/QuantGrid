@@ -239,9 +239,8 @@ class DhanProvider(EnvConfiguredProvider):
         # Date range
         # --------------------------------------------------
 
-        to_date = datetime.now(
-            ZoneInfo("Asia/Kolkata")
-        ).date()
+        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        to_date = now.date()
 
         from_date = (
             to_date
@@ -277,8 +276,8 @@ class DhanProvider(EnvConfiguredProvider):
             security_id=str(security),
             exchange_segment=exchange_segment,
             instrument_type=instrument_type,
-            from_date=from_date.isoformat(),
-            to_date=to_date.isoformat(),
+            from_date=f"{from_date.isoformat()} 09:15:00",
+            to_date=now.strftime("%Y-%m-%d %H:%M:%S"),
             interval=dhan_interval,
             oi=False,
         )
