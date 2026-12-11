@@ -796,7 +796,11 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
                     if not expiry:
                         raise RuntimeError("Dhan did not return an option-chain expiry.")
                     if lock_token:
-                        redis_service.set_json(expiry_key, expiry, ttl_seconds=60)
+                        published = redis_service.set_json_if_lock_owner(
+                            _DHAN_OPTION_FETCH_LOCK_NAME, lock_token, expiry_key, expiry, ttl_seconds=60
+                        )
+                        if production and not published:
+                            raise RuntimeError("Dhan option-chain coordination unavailable; expiry publication failed.")
                 check_lease()
                 chain_payload = _dhan_option_provider_payload("optionchain", base_body | {"Expiry": expiry})
                 check_lease()
@@ -805,7 +809,10 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
                 if production and not option_chain:
                     raise RuntimeError("Dhan returned an empty option-chain snapshot.")
                 if lock_token and option_chain:
-                    published = redis_service.set_json(snapshot_key, {"chain": option_chain, "expiry": expiry}, ttl_seconds=15)
+                    published = redis_service.set_json_if_lock_owner(
+                        _DHAN_OPTION_FETCH_LOCK_NAME, lock_token, snapshot_key,
+                        {"chain": option_chain, "expiry": expiry}, ttl_seconds=15
+                    )
                     if production and not published:
                         raise RuntimeError("Dhan option-chain coordination unavailable; snapshot publication failed.")
         except Exception as exc:
