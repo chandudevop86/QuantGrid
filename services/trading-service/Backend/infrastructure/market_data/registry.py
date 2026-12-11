@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from typing import Callable, Iterable
 
 from Backend.domain.market_data.provider import MarketDataProvider, MarketDataProviderError
@@ -115,8 +117,44 @@ class PaperFailoverProvider(MarketDataProvider):
         for provider in self.providers:
             try:
                 candles = provider.get_candles(symbol, interval, period, limit)
-                if not candles:
-                    raise MarketDataProviderError("Market data provider returned no candles.")
+                minimum = min(max(1, int(limit)), 30) if period in {"5d", "7d"} else 1
+                if len(candles) < minimum:
+                    raise MarketDataProviderError(
+                        f"Insufficient candle history: received {len(candles)}, required {minimum}."
+                    )
+                if period in {"5d", "7d"}:
+                    timestamps = []
+                    for candle in candles:
+                        raw = candle.get("timestamp")
+                        if isinstance(raw, (int, float)):
+                            stamp = datetime.fromtimestamp(raw, timezone.utc)
+                        else:
+                            stamp = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+                        if stamp.tzinfo is None:
+                            raise MarketDataProviderError("Candle timestamp lacks timezone.")
+                        timestamps.append(stamp.astimezone(timezone.utc))
+                    if any(right <= left for left, right in zip(timestamps, timestamps[1:])):
+                        raise MarketDataProviderError("Duplicate or unordered candle timestamps.")
+                    if timestamps[-1] > datetime.now(timezone.utc):
+                        raise MarketDataProviderError("Future candle timestamp.")
+                    from Backend.application.candle_validation import get_market_session, validation_settings
+
+                    settings = validation_settings()
+                    minutes = {"1m": 1, "5m": 5, "15m": 15, "25m": 25, "60m": 60, "1h": 60}.get(interval)
+                    if minutes:
+                        now = datetime.now(timezone.utc)
+                        session = get_market_session(now, settings=settings)
+                        if session.market_live:
+                            max_age = max(settings.reject_after_seconds, minutes * 60 + settings.delayed_feed_tolerance_seconds)
+                            if (now - timestamps[-1]).total_seconds() > max_age:
+                                raise MarketDataProviderError("Stale historical candle response.")
+                        ist = ZoneInfo("Asia/Kolkata")
+                        for left, right in zip(timestamps, timestamps[1:]):
+                            start, end = left.astimezone(ist), right.astimezone(ist)
+                            if start.date() != end.date():
+                                continue
+                            if (right - left).total_seconds() > minutes * 60 * (settings.max_missing_candles + 1):
+                                raise MarketDataProviderError("Excessive intra-session candle gap.")
                 self._record_success(provider)
                 self.failures = failures
                 return candles

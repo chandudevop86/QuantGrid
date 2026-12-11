@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+import pytest
+
 from Backend.application import worker
 
 
@@ -48,7 +50,7 @@ def test_periodic_auto_paper_scans_each_candle_once(monkeypatch):
 
     def fake_auto_paper(payload):
         calls.append(payload)
-        return {"status": "no_trade", "execution_mode": "paper"}
+        return {"status": "no_trade", "execution_mode": "paper", "candles_analyzed": 30}
 
     monkeypatch.setattr(worker, "_run_auto_paper_job", fake_auto_paper)
 
@@ -60,6 +62,7 @@ def test_periodic_auto_paper_scans_each_candle_once(monkeypatch):
     assert len(calls) == 1
     assert calls[0]["symbol"] == "NIFTY"
     assert calls[0]["interval"] == "1m"
+    assert calls[0]["period"] == "5d"
 
     assert second["symbols"]["NIFTY"]["status"] == "already_scanned"
     assert len(calls) == 1
@@ -127,7 +130,7 @@ def test_auto_paper_retries_failed_analysis_on_same_candle(monkeypatch):
             "breakout": {"error": "temporary failure"},
             "crt_tbs": {"trades": [{"status": "paper_simulated"}]},
         }},
-        {"strategies": {"breakout": {"trades": [{"status": "paper_simulated"}]}}},
+        {"strategies": {"breakout": {"candles_analyzed": 30, "trades": [{"status": "paper_simulated"}]}}},
     ])
     monkeypatch.setattr(worker, "_run_auto_paper_job", lambda payload: next(responses))
 
@@ -153,7 +156,7 @@ def test_auto_paper_provider_failure_does_not_block_other_symbols(monkeypatch):
 
     def scan(payload):
         calls.append(payload["symbol"])
-        return {"status": "no_trade"}
+        return {"status": "no_trade", "candles_analyzed": 30}
 
     monkeypatch.setattr(worker, "_run_auto_paper_job", scan)
     result = worker._run_periodic_auto_paper()
@@ -161,3 +164,65 @@ def test_auto_paper_provider_failure_does_not_block_other_symbols(monkeypatch):
     assert result["symbols"]["NIFTY"]["status"] == "market_data_error"
     assert calls == ["BANKNIFTY"]
     assert "NIFTY" not in worker._LAST_AUTO_PAPER_CANDLE
+
+
+def test_auto_paper_reports_insufficient_history(monkeypatch):
+    worker._LAST_AUTO_PAPER_CANDLE.clear()
+    monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
+    market = _MarketService()
+    monkeypatch.setattr(worker, "get_market_data_service", lambda: market)
+    monkeypatch.setattr(worker, "_auto_paper_symbols", lambda: ["NIFTY"])
+    monkeypatch.setattr(worker, "_run_auto_paper_job", lambda payload: {
+        "strategies": {"breakout": {"candles_analyzed": 1, "trades": []}}
+    })
+    result = worker._run_periodic_auto_paper()
+    assert result["status"] == "partial_failure"
+    assert result["symbols"]["NIFTY"]["status"] == "insufficient_history"
+    repeated = worker._run_periodic_auto_paper()
+    assert repeated["status"] == "partial_failure"
+    assert repeated["symbols"]["NIFTY"]["status"] == "insufficient_history"
+
+
+def test_auto_paper_recovers_only_after_new_valid_candle(monkeypatch):
+    monkeypatch.setattr(worker, "_LAST_AUTO_PAPER_CANDLE", {})
+    monkeypatch.setattr(worker, "_LAST_AUTO_PAPER_INSUFFICIENT", {})
+    monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
+    market = _MarketService((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat())
+    monkeypatch.setattr(worker, "get_market_data_service", lambda: market)
+    monkeypatch.setattr(worker, "_auto_paper_symbols", lambda: ["NIFTY"])
+    calls = []
+
+    def scan(payload):
+        calls.append(payload)
+        return {"candles_analyzed": 1 if len(calls) == 1 else 30}
+
+    monkeypatch.setattr(worker, "_run_auto_paper_job", scan)
+    assert worker._run_periodic_auto_paper()["status"] == "partial_failure"
+    assert worker._run_periodic_auto_paper()["status"] == "partial_failure"
+    assert len(calls) == 1
+    market.timestamp = datetime.now(timezone.utc).isoformat()
+    assert worker._run_periodic_auto_paper()["status"] == "completed"
+    assert len(calls) == 2
+    assert worker._LAST_AUTO_PAPER_INSUFFICIENT == {}
+
+
+@pytest.mark.parametrize("analysis", [{}, {"candles_analyzed": None}, {"candles_analyzed": "30"}, {"candles_analyzed": True}, {"candles_analyzed": -1}, {"candles_analyzed": 30.5}])
+def test_auto_paper_rejects_invalid_candle_count_without_replay(monkeypatch, analysis):
+    monkeypatch.setattr(worker, "_LAST_AUTO_PAPER_CANDLE", {})
+    monkeypatch.setattr(worker, "_LAST_AUTO_PAPER_INSUFFICIENT", {})
+    monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
+    market = _MarketService()
+    monkeypatch.setattr(worker, "get_market_data_service", lambda: market)
+    monkeypatch.setattr(worker, "_auto_paper_symbols", lambda: ["NIFTY"])
+    calls = []
+
+    def scan(payload):
+        calls.append(payload)
+        return {"strategies": {"breakout": analysis}}
+
+    monkeypatch.setattr(worker, "_run_auto_paper_job", scan)
+    for _ in range(2):
+        result = worker._run_periodic_auto_paper()
+        assert result["status"] == "partial_failure"
+        assert result["symbols"]["NIFTY"]["status"] == "insufficient_history"
+    assert len(calls) == 1
