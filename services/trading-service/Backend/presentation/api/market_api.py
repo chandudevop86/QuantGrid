@@ -782,8 +782,6 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
                     spacing = redis_service.cooldown_remaining("dhan-option-chain-spacing", strict=production)
                     if spacing:
                         raise RuntimeError(f"Dhan option-chain request spacing active. Retry after {spacing} seconds.")
-                    if not redis_service.start_cooldown("dhan-option-chain-spacing", ttl_seconds=5):
-                        raise RuntimeError("Dhan option-chain coordination unavailable; retry later.")
                 security_id, exchange_segment = _dhan_underlying(symbol)
                 base_body = {"UnderlyingScrip": security_id, "UnderlyingSeg": exchange_segment}
                 expiry = redis_service.get_json(expiry_key)
@@ -802,6 +800,9 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
                         if production and not published:
                             raise RuntimeError("Dhan option-chain coordination unavailable; expiry publication failed.")
                 check_lease()
+                if lock_token:
+                    if not redis_service.start_cooldown("dhan-option-chain-spacing", ttl_seconds=5):
+                        raise RuntimeError("Dhan option-chain coordination unavailable; retry later.")
                 chain_payload = _dhan_option_provider_payload("optionchain", base_body | {"Expiry": expiry})
                 check_lease()
                 logger.info("Dhan option chain received successfully")
