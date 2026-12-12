@@ -40,25 +40,36 @@ def service_status(name: str) -> dict:
 
 
 def api_status() -> dict:
+    failure = {"name": "backend_api", "ok": False}
     try:
         request = urllib.request.Request(HEALTH_URL, headers={"X-Forwarded-Proto": "https"})
         with urllib.request.urlopen(request, timeout=5) as response:
+            if response.status != 200:
+                return dict(failure, reason="http_error")
             data = json.load(response)
-            # Do not expose response contents: health may include credentials or identifiers.
-            healthy = (
-                response.status == 200
-                and isinstance(data, dict)
-                and data.get("status") == "ok"
-                and isinstance(data.get("services"), dict)
-                and bool(data["services"])
-                and all(
-                    isinstance(service, dict) and service.get("healthy") is True
-                    for service in data["services"].values()
-                )
-            )
-            return {"name": "backend_api", "ok": healthy}
-    except (OSError, ValueError, urllib.error.URLError):
-        return {"name": "backend_api", "ok": False}
+        if not isinstance(data, dict) or not isinstance(data.get("services"), dict) or not data["services"]:
+            return dict(failure, reason="invalid_health_response")
+        # Only fixed labels may leave the health probe; never expose response contents.
+        services = data["services"]
+        unhealthy = [name for name, service in services.items()
+                     if not isinstance(service, dict) or service.get("healthy") is not True]
+        if unhealthy:
+            allowed = {"db", "redis", "market_data", "strategy_engine", "websocket"}
+            labels = sorted({name if name in allowed else "other" for name in unhealthy})
+            return dict(failure, reason="unhealthy_services:" + ",".join(labels))
+        if data.get("status") != "ok":
+            return dict(failure, reason="application_unhealthy")
+        return {"name": "backend_api", "ok": True}
+    except urllib.error.HTTPError:
+        return dict(failure, reason="http_error")
+    except ValueError:
+        return dict(failure, reason="invalid_health_response")
+    except urllib.error.URLError as exc:
+        return dict(failure, reason="api_timeout" if isinstance(exc.reason, TimeoutError) else "connection_failed")
+    except TimeoutError:
+        return dict(failure, reason="api_timeout")
+    except OSError:
+        return dict(failure, reason="connection_failed")
 
 
 def broker_status() -> dict:
@@ -73,6 +84,12 @@ def broker_status() -> dict:
         reason = data.get("reason")
         return {"name": "dhan_authentication", "ok": ready,
                 "reason": "authenticated" if ready else reason if reason in allowed else "broker_unavailable"}
+    except urllib.error.HTTPError:
+        return {"name": "dhan_authentication", "ok": False, "reason": "broker_check_failed"}
+    except urllib.error.URLError as exc:
+        return {"name": "dhan_authentication", "ok": False, "reason": "api_timeout" if isinstance(exc.reason, TimeoutError) else "broker_check_failed"}
+    except TimeoutError:
+        return {"name": "dhan_authentication", "ok": False, "reason": "api_timeout"}
     except (OSError, ValueError, TypeError, AttributeError):
         return {"name": "dhan_authentication", "ok": False, "reason": "broker_check_failed"}
 

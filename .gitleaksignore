@@ -1,3 +1,6 @@
 # Two historical synthetic idempotency identifiers, not credentials. Replaced with UUIDs.
 806ef81a09e5aa330116e4c1d2e3625e95280a74:services/tests/options/test_live_master_claim.py:generic-api-key:31
 806ef81a09e5aa330116e4c1d2e3625e95280a74:services/tests/options/test_live_master_claim.py:generic-api-key:40
+
+# Historical false positive: runtime Redis lease token argument and integer TTL, not a credential.
+fdcb03d7df317c46faf19accb6cd4b8750836a0f:services/trading-service/Backend/presentation/api/market_api.py:generic-api-key:758

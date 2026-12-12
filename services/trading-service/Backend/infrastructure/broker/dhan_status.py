@@ -114,23 +114,33 @@ def check_dhan_profile(timeout: float = 8.0) -> dict[str, Any]:
             connected=False,
             authenticated=False,
             error=error,
-            message=f"Dhan rejected the configured token with HTTP {exc.code}.",
+            message=("Dhan rejected the configured token." if error == "invalid_token"
+                     else f"Dhan profile API returned HTTP {exc.code}."),
             client_id=client_id,
         )
-    except TimeoutError as exc:
+    except TimeoutError:
         return _base_status(
             connected=False,
             authenticated=False,
             error="api_timeout",
-            message=f"Dhan profile API timed out: {exc}",
+            message="Dhan profile API timed out.",
             client_id=client_id,
         )
-    except (OSError, URLError, ValueError) as exc:
+    except URLError as exc:
+        timed_out = isinstance(exc.reason, TimeoutError)
+        return _base_status(
+            connected=False,
+            authenticated=False,
+            error="api_timeout" if timed_out else "api_unavailable",
+            message="Dhan profile API timed out." if timed_out else "Could not reach Dhan profile API.",
+            client_id=client_id,
+        )
+    except (OSError, ValueError):
         return _base_status(
             connected=False,
             authenticated=False,
             error="api_unavailable",
-            message=f"Could not reach Dhan profile API: {exc}",
+            message="Could not reach Dhan profile API.",
             client_id=client_id,
         )
 

@@ -28,7 +28,7 @@ def _latest_completed_session_close(
     today = local_now.date()
     today_close = _session_close(today, settings)
 
-    if _is_trading_day(today, settings) and local_now > today_close:
+    if _is_trading_day(today, settings) and local_now >= today_close:
         return today_close
 
     candidate = today - timedelta(days=1)
@@ -78,7 +78,7 @@ def stored_market_data_readiness(
     expected_close = _latest_completed_session_close(current, settings)
     # A 1-minute feed commonly stamps the final bar at 15:29 for the 15:30 close.
     tolerance = max(int(interval_seconds), settings.delayed_feed_tolerance_seconds)
-    session_current = latest >= expected_close - timedelta(seconds=tolerance)
+    session_current = expected_close - timedelta(seconds=tolerance) <= latest <= expected_close and latest <= current
     return base | {
         "healthy": session_current,
         "execution_fresh": False,

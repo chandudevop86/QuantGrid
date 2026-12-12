@@ -128,9 +128,24 @@ def record_strategy_governance_audit(event: str, strategy: str, details: dict[st
     name = _normalize_name(strategy)
     db = _session()
     try:
-        row = db.scalar(select(Strategy).where(Strategy.name == name))
+        query = select(Strategy).where(Strategy.name == name)
+        if event == "registered":
+            # Serialize initial registration audit writes across PostgreSQL processes.
+            query = query.with_for_update()
+        row = db.scalar(query)
         if row is None:
             raise ValueError(f"Unknown strategy for governance audit: {name}")
+        if event == "registered":
+            existing = db.scalar(
+                select(StrategyGovernanceAudit)
+                .where(StrategyGovernanceAudit.strategy_id == row.id,
+                       StrategyGovernanceAudit.event == "registered")
+                .order_by(StrategyGovernanceAudit.id.desc()).limit(1)
+            )
+            if existing is not None:
+                return {"id": existing.id, "event": existing.event, "strategy": name,
+                        "details": json.loads(existing.details_json),
+                        "timestamp": existing.created_at.isoformat()}
         audit = StrategyGovernanceAudit(
             strategy_id=row.id,
             event=str(event),

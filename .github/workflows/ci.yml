@@ -62,6 +62,18 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
+      - name: Install Redis integration dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          command -v redis-server
+      - name: Mandatory cross-process Redis regression
+        env:
+          QUANTGRID_ENV: local
+          QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
+          QUANTGRID_REQUIRE_REDIS_TEST: "1"
+        run: |
+          PYTHONPATH=services/trading-service:services/tests:. python -m pytest -q services/tests/test_market_data_provider.py::test_dhan_redis_cross_process_snapshot_and_lock
       - name: Ruff lint
         run: ruff check services/trading-service services/tests
       - name: Python syntax check
@@ -99,6 +111,28 @@ jobs:
             --timeout-method=thread \
             services/tests/test_backtest_cache_trade_parity.py
 
+
+  production-python-compatibility:
+    name: Production Python 3.14 compatibility
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14.4"
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+          python -m pip check
+      - name: Production runtime regression tests
+        env:
+          QUANTGRID_ENV: local
+          QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
+          QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
+        run: |
+          python -m compileall services/trading-service
+          python scripts/run_test_groups.py --groups 4 --group-timeout 180
 
   frontend:
     name: Frontend build
