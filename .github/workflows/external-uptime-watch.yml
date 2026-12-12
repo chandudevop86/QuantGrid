@@ -22,7 +22,8 @@ jobs:
         id: health
         shell: bash
         run: |
-          if curl --fail --silent --show-error --max-time 15 https://quantgrid.info/api/health |\n            jq -e '.status == "ok" and .database == "connected" and .services.redis.healthy == true' >/dev/null; then
+          if curl --fail --silent --show-error --max-time 15 https://quantgrid.info/api/health |
+            jq -e '.status == "ok" and .database == "connected" and .services.redis.healthy == true' >/dev/null; then
             echo "healthy=true" >> "$GITHUB_OUTPUT"
           else
             echo "healthy=false" >> "$GITHUB_OUTPUT"
