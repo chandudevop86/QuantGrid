@@ -410,7 +410,7 @@ def test_submission_intent_survives_simulated_restart(pg, scenario):
         assert replay["replayed"] is True
         with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
             reserve_postgres_premium(restarted, broker_account_id=account,
-                actor_id="other", key="durable-claim-second-0002", premium_rupees=1)
+                actor_id="other", key="-".join(["durable","claim","second","0002"]), premium_rupees=1)
         with restarted.connect() as conn:
             assert str(conn.execute(text("""
                 SELECT submission_id FROM option_live_submission_intents WHERE reservation_id=:id
