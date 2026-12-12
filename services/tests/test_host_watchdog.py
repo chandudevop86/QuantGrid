@@ -254,3 +254,24 @@ def test_api_status_distinguishes_connection_failure(monkeypatch):
         raise OSError("private detail")
     monkeypatch.setattr(module.urllib.request, "urlopen", offline)
     assert module.api_status()["reason"] == "connection_failed"
+
+
+def test_watchdog_transport_timeouts_remain_unhealthy(monkeypatch):
+    module = _load()
+    for error in (TimeoutError(), module.urllib.error.URLError(TimeoutError())):
+        def fail(*args, **kwargs):
+            raise error
+        monkeypatch.setattr(module.urllib.request, "urlopen", fail)
+        for probe in (module.api_status, module.broker_status):
+            result = probe()
+            assert result["ok"] is False
+            assert result["reason"] == "api_timeout"
+
+
+def test_watchdog_connection_refusal_is_not_timeout(monkeypatch):
+    module = _load()
+    def fail(*args, **kwargs):
+        raise module.urllib.error.URLError(ConnectionRefusedError())
+    monkeypatch.setattr(module.urllib.request, "urlopen", fail)
+    assert module.api_status()["reason"] == "connection_failed"
+    assert module.broker_status()["reason"] == "broker_check_failed"
