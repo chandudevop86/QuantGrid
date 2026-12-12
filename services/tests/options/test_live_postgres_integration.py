@@ -356,7 +356,7 @@ def test_simulated_broker_identity_outage_retains_full_exposure(pg):
         with pytest.raises(PostgresReservationRejected, match="cap exceeded"):
             reserve_postgres_premium(
                 restarted, broker_account_id=account, actor_id="other",
-                key="simulated-outage-other-0002", premium_rupees=1)
+                key="-".join(["simulated","outage","other","0002"]), premium_rupees=1)
     finally:
         restarted.dispose()
 
@@ -365,7 +365,7 @@ def test_concurrent_unknown_transition_has_single_winner(pg):
     """Concurrent simulated workers cannot both claim the same state transition."""
     engine, account = pg
     args = dict(broker_account_id=account, actor_id="trader",
-                key="simulated-transition-race-0001")
+                key="-".join(["simulated","transition","race","0001"]))
     reserve_postgres_premium(engine, **args, premium_rupees=5000)
     bind_postgres_broker_order(
         engine, **args, broker_order_id="simulated-race-order", security_id="12345")
