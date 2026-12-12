@@ -297,3 +297,19 @@ def test_nginx_api_prefix_maps_unified_readiness_to_backend_route():
     assert "proxy_pass http://127.0.0.1:8000/;" in nginx
     assert '@app.get("/readiness/trading")' in main
     assert '@app.get("/api/readiness/trading")' in main
+
+
+def test_production_watchdog_timer_activation_is_a_required_gate():
+    script = _text("deploy-production.sh")
+    enable = "systemctl_run enable --now quantgrid-host-watchdog.timer"
+    active = "systemctl_run is-active quantgrid-host-watchdog.timer"
+    assert script.index(enable) < script.index(active) < script.index('health_check "${BASE_URL}/health"')
+
+
+def test_production_watchdog_release_validation_and_legacy_rollback():
+    script = _text("deploy-production.sh")
+    assert 'git cat-file -e "${rollback_commit}:${path}"' in script
+    assert 'elif [[ "${watchdog_count}" != "0" || -z "${ROLLBACK_REF}" ]]' in script
+    assert script.index("Deployment refused: incomplete watchdog files.") < script.index("Backing up PostgreSQL")
+    assert "systemctl_run disable --now quantgrid-host-watchdog.timer" in script
+    assert 'if [[ "${DRY_RUN}" != "1" && "${watchdog_available}" == "1" ]]; then' in script
