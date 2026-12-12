@@ -313,3 +313,46 @@ def test_production_watchdog_release_validation_and_legacy_rollback():
     assert script.index("Deployment refused: incomplete watchdog files.") < script.index("Backing up PostgreSQL")
     assert "systemctl_run disable --now quantgrid-host-watchdog.timer" in script
     assert 'if [[ "${DRY_RUN}" != "1" && "${watchdog_available}" == "1" ]]; then' in script
+
+
+def test_watchdog_deployment_shell_branches(tmp_path):
+    """Execute the actual shell gates with isolated files and mocked systemctl."""
+    import subprocess
+
+    script = _text("deploy-production.sh")
+    validation = script[script.index("watchdog_files=("):script.index('log "Backing up PostgreSQL')]
+    activation = script[script.index('if [[ "${watchdog_available}" == "1" ]]; then\n  systemctl_run enable --now'):script.index('health_check "${BASE_URL}/health"')]
+    paths = (
+        "scripts/host_watchdog.py",
+        "deploy/systemd/quantgrid-host-watchdog.service",
+        "deploy/systemd/quantgrid-host-watchdog.timer",
+    )
+    def execute(rollback="", timer_status=0):
+        return subprocess.run(
+            ["bash", "-c", 'set -euo pipefail\nAPP_DIR="$1"\nROLLBACK_REF="$2"\nDRY_RUN=0\n'
+             'systemctl_run() { echo "$*"; if [[ "$1" == is-active ]]; then return "${TIMER_STATUS}"; fi; }\n'
+             + 'TIMER_STATUS="$3"\n' + validation + activation + 'echo completed\n',
+             "test", str(tmp_path), rollback, str(timer_status)],
+            capture_output=True, text=True, check=False,
+        )
+
+    missing = execute()
+    assert missing.returncode != 0
+    assert "incomplete watchdog files" in missing.stderr
+    legacy = execute("legacy")
+    assert legacy.returncode == 0
+    assert "enable --now" not in legacy.stdout
+    for path in paths:
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.touch()
+    healthy = execute()
+    assert healthy.returncode == 0
+    assert "is-active quantgrid-host-watchdog.timer" in healthy.stdout
+    inactive = execute(timer_status=3)
+    assert inactive.returncode == 3
+    assert "completed" not in inactive.stdout
+    (tmp_path / paths[0]).unlink()
+    partial = execute("legacy")
+    assert partial.returncode != 0
+    assert "incomplete watchdog files" in partial.stderr
