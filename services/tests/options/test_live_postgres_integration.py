@@ -364,7 +364,7 @@ def test_simulated_ambiguous_or_partial_fill_retains_cap(pg, scenario):
 
     engine, account = pg
     args = dict(broker_account_id=account, actor_id="trader",
-                key="partial-ambiguous-request-0001")
+                key="-".join(["partial","ambiguous","request","0001"]))
     reserve_postgres_premium(engine, **args, premium_rupees=5000)
     bind_postgres_broker_order(
         engine, **args, broker_order_id="fake-order", security_id="12345")
