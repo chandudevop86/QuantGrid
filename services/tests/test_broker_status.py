@@ -283,3 +283,28 @@ def test_broker_upstream_errors_do_not_expose_credentials(monkeypatch):
 
     asyncio.run(scenario())
 
+
+
+def test_dhan_profile_transport_errors_are_sanitized(monkeypatch):
+    from urllib.error import URLError
+
+    monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "1234567890")
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "test-token")
+    secret = "sensitive-upstream-detail"
+    for error, expected in (
+        (TimeoutError(secret), "api_timeout"),
+        (URLError(TimeoutError(secret)), "api_timeout"),
+        (URLError(ConnectionRefusedError(secret)), "api_unavailable"),
+        (HTTPError("https://api.dhan.co/v2/profile", 503, secret, {}, None), "http_503"),
+    ):
+        def fail(*args, **kwargs):
+            raise error
+        monkeypatch.setattr(dhan_status, "urlopen", fail)
+        status = dhan_status.check_dhan_profile()
+        assert status["error"] == expected
+        assert status["connected"] is False
+        assert status["authenticated"] is False
+        assert status["paper_only"] is True
+        assert secret not in str(status)
+        if expected == "http_503":
+            assert "token" not in status["message"].lower()
