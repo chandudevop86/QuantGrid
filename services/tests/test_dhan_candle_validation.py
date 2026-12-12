@@ -22,7 +22,8 @@ def clean():
     ("high", 9), ("low", 12), ("volume", -1), ("volume", float("inf")),
 ])
 def test_invalid_candle_rejected(clean, field, value):
-    data = dict(timestamp=[1796960700], open=[10], high=[12], low=[9], close=[11], volume=[1])
+    timestamp = int(pd.Timestamp("2026-12-10 10:00", tz="Asia/Kolkata").timestamp())
+    data = dict(timestamp=[timestamp], open=[10], high=[12], low=[9], close=[11], volume=[1])
     data[field] = [value]
     assert clean(data).empty
 
