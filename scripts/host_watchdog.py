@@ -64,7 +64,11 @@ def api_status() -> dict:
         return dict(failure, reason="http_error")
     except ValueError:
         return dict(failure, reason="invalid_health_response")
-    except (OSError, urllib.error.URLError):
+    except urllib.error.URLError as exc:
+        return dict(failure, reason="api_timeout" if isinstance(exc.reason, TimeoutError) else "connection_failed")
+    except TimeoutError:
+        return dict(failure, reason="api_timeout")
+    except OSError:
         return dict(failure, reason="connection_failed")
 
 
@@ -80,6 +84,12 @@ def broker_status() -> dict:
         reason = data.get("reason")
         return {"name": "dhan_authentication", "ok": ready,
                 "reason": "authenticated" if ready else reason if reason in allowed else "broker_unavailable"}
+    except urllib.error.HTTPError:
+        return {"name": "dhan_authentication", "ok": False, "reason": "broker_check_failed"}
+    except urllib.error.URLError as exc:
+        return {"name": "dhan_authentication", "ok": False, "reason": "api_timeout" if isinstance(exc.reason, TimeoutError) else "broker_check_failed"}
+    except TimeoutError:
+        return {"name": "dhan_authentication", "ok": False, "reason": "api_timeout"}
     except (OSError, ValueError, TypeError, AttributeError):
         return {"name": "dhan_authentication", "ok": False, "reason": "broker_check_failed"}
 
