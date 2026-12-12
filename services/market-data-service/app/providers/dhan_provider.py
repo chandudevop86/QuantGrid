@@ -93,23 +93,6 @@ class DhanProvider:
         ]
 
 
-        # Sort + remove duplicates
-        df = (
-            df
-            .sort_values(
-                "timestamp"
-            )
-            .drop_duplicates(
-                subset=[
-                    "timestamp"
-                ]
-            )
-            .reset_index(
-                drop=True
-            )
-        )
-
-
         numeric_cols = [
             "open",
             "high",
@@ -140,7 +123,14 @@ class DhanProvider:
         )
 
 
+        prices = df[["open", "high", "low", "close"]]
+        df = df[(prices.gt(0) & prices.lt(float("inf"))).all(axis=1)]
+        df = df[(df["high"] >= df[["open", "close", "low"]].max(axis=1))
+                & (df["low"] <= df[["open", "close"]].min(axis=1))]
+
         if "volume" in df.columns:
+            volume = df["volume"].fillna(0)
+            df = df[volume.ge(0) & volume.lt(float("inf"))]
 
             df["volume"] = (
                 df["volume"]
@@ -151,6 +141,21 @@ class DhanProvider:
         else:
 
             df["volume"] = 0
+
+
+        # Sort + remove duplicates
+        df = (
+            df
+            .sort_values("timestamp", kind="stable")
+            .drop_duplicates(
+                subset=[
+                    "timestamp"
+                ]
+            )
+            .reset_index(
+                drop=True
+            )
+        )
 
 
         return df[
