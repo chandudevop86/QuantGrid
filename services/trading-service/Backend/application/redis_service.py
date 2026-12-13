@@ -176,6 +176,11 @@ class RedisService:
             self._mark_connection_failed()
             return False
 
+    def start_cooldown_if_lock_owner(self, name: str, token: str, cooldown: str, *, ttl_seconds: int) -> bool:
+        return self.set_json_if_lock_owner(
+            name, token, f"{self.COOLDOWN_KEY_PREFIX}{cooldown}", 1, ttl_seconds=ttl_seconds
+        )
+
     def cooldown_remaining(self, name: str, *, strict: bool = False) -> int | None:
         if not self._ensure_connected() or self.client is None:
             if strict:
