@@ -439,3 +439,22 @@ def test_dhan_env_concurrent_updates_preserve_values_and_permissions(tmp_path):
     assert all(f"KEY_{i}={i}" in lines for i in range(8))
     assert S_IMODE(path.stat().st_mode) == 0o600
     assert S_IMODE((tmp_path / ".env.lock").stat().st_mode) == 0o600
+
+
+def test_dhan_login_rejects_configuration_line_injection(monkeypatch):
+    import pytest
+    from Backend.presentation.api import broker_api
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Invalid candidate must not reach validation or persistence")
+
+    monkeypatch.setattr(broker_api, "validate_dhan_credentials", unexpected)
+    monkeypatch.setattr(broker_api, "_write_env_values", unexpected)
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "existing-token")
+    for value in ("candidate\nOTHER_SETTING=true", "candidate\rOTHER_SETTING=true", "candidate\x00suffix", "   "):
+        with pytest.raises(HTTPException) as error:
+            broker_api.dhan_login(broker_api.DhanLoginRequest(
+                client_id="candidate-client", access_token=value, persist=True
+            ), _role="admin")
+        assert error.value.status_code == 400
+        assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
