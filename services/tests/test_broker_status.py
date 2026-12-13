@@ -222,7 +222,7 @@ def test_dhan_option_chain_status_reports_expiry_success(monkeypatch):
     assert status["expiry_available"] is True
     assert status["expiry"] == "2026-07-30"
 
-def test_trader_cannot_persist_global_dhan_credentials(app_client, monkeypatch):
+def test_trader_cannot_change_global_dhan_credentials(app_client, monkeypatch):
     from Backend.presentation.api import broker_api
     from conftest import make_admin_headers
 
@@ -251,12 +251,15 @@ def test_trader_cannot_persist_global_dhan_credentials(app_client, monkeypatch):
     assert os.environ["QUANTGRID_BROKER_CLIENT_ID"] == "existing-client"
     assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
 
-    allowed = app_client.post(
+    denied_transient = app_client.post(
         "/broker/dhan/login",
         json={"client_id": "1234567890", "access_token": "token-123456789", "persist": False},
         headers=trader_headers,
     )
-    assert allowed.status_code == 200
+    assert denied_transient.status_code == 403
+    assert os.environ["QUANTGRID_BROKER_PROVIDER"] == "existing-provider"
+    assert os.environ["QUANTGRID_BROKER_CLIENT_ID"] == "existing-client"
+    assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
 
 
 def test_broker_upstream_errors_do_not_expose_credentials(monkeypatch):
