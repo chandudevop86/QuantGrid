@@ -68,3 +68,35 @@ class TelegramTransitionTests(unittest.TestCase):
         self.assertTrue(self.notify(report)["delivered"])
         self.assertEqual(self.notify(report)["reason"], "no_transition")
         self.assertEqual(self.send.call_count, 2)
+
+
+class DashboardTelegramTests(TelegramTransitionTests):
+    def test_daily_and_events_deduplicate(self):
+        from datetime import datetime, timezone
+        from dashboard_telegram import dashboard_notifications
+        event = {"kind": "fix_committed", "pr": 236, "sha": "a" * 40}
+        before = datetime(2026, 12, 13, 2, 29, tzinfo=timezone.utc)
+        after = datetime(2026, 12, 13, 2, 30, tzinfo=timezone.utc)
+        with patch.dict(os.environ, {"QUANTGRID_TELEGRAM_DASHBOARD_ENABLED": "true"}):
+            def run(now, events=()):
+                return dashboard_notifications(self.healthy, state_dir=self.state, now=now, events=events)
+            self.assertEqual(run(before)["delivered"], 0)
+            self.assertEqual(run(after, [event, event])["delivered"], 2)
+            self.assertEqual(run(after, [event])["delivered"], 0)
+            self.assertEqual(run(after.replace(day=14), [event])["delivered"], 1)
+
+    def test_dashboard_failure_retries(self):
+        from datetime import datetime, timezone
+        from dashboard_telegram import dashboard_notifications
+        now = datetime(2026, 12, 13, 3, tzinfo=timezone.utc)
+        with patch.dict(os.environ, {"QUANTGRID_TELEGRAM_DASHBOARD_ENABLED": "true"}):
+            self.send.side_effect = TimeoutError()
+            self.assertEqual(dashboard_notifications(self.healthy, state_dir=self.state, now=now)["reason"], "delivery_failed")
+            self.send.side_effect = None
+            self.assertEqual(dashboard_notifications(self.healthy, state_dir=self.state, now=now)["delivered"], 1)
+
+    def test_dashboard_disabled(self):
+        from dashboard_telegram import dashboard_notifications
+        with patch.dict(os.environ, {"QUANTGRID_TELEGRAM_DASHBOARD_ENABLED": "false"}):
+            self.assertEqual(dashboard_notifications(self.healthy, state_dir=self.state)["reason"], "disabled")
+            self.send.assert_not_called()
