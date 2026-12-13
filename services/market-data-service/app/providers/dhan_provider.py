@@ -63,6 +63,10 @@ class DhanProvider:
             return pd.DataFrame()
 
 
+        required = {"timestamp", "open", "high", "low", "close"}
+        if not isinstance(data, dict) or not required.issubset(data):
+            raise ValueError("Incomplete Dhan candle response")
+
         df = pd.DataFrame(data)
 
 
@@ -73,8 +77,9 @@ class DhanProvider:
         # Dhan epoch -> UTC timezone aware datetime
         df["timestamp"] = (
             pd.to_datetime(
-                df["timestamp"],
+                pd.to_numeric(df["timestamp"], errors="coerce"),
                 unit="s",
+                errors="coerce",
                 utc=True,
             )
             .astype("datetime64[ns, UTC]")
