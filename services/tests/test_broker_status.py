@@ -332,3 +332,24 @@ def test_profile_cache_uses_one_credential_snapshot(monkeypatch):
     assert dhan_status.cached_dhan_profile()["authenticated"] is True
     assert observed == [old["access_token"], new["access_token"]]
     assert resolver.call_count == 2
+
+
+def test_dhan_profile_rejects_token_expiring_during_request(monkeypatch):
+    clock = [100]
+    payload = base64.urlsafe_b64encode(json.dumps({"exp": 101}).encode()).rstrip(b"=").decode()
+    monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "1234567890")
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", f"header.{payload}.sig")
+    monkeypatch.setattr(dhan_status.time, "time", lambda: clock[0])
+    monkeypatch.setattr(dhan_status, "_PROFILE_CACHE",
+                        {"key": None, "expires_at": 0.0, "status": None})
+
+    def response(*args, **kwargs):
+        clock[0] = 101
+        return _FakeResponse()
+
+    monkeypatch.setattr(dhan_status, "urlopen", response)
+    status = dhan_status.cached_dhan_profile()
+    assert status["authenticated"] is False
+    assert status["connected"] is False
+    assert status["error"] == "token_expired"
+    assert status["paper_only"] is True
