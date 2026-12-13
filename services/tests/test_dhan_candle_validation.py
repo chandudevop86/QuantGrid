@@ -35,3 +35,17 @@ def test_valid_duplicate_survives_invalid_first_row(clean):
     result = clean(data)
     assert len(result) == 1
     assert result.iloc[0]["open"] == 10
+
+
+@pytest.mark.parametrize("bad_timestamp", ["invalid", None, float("inf"), 10**20])
+def test_malformed_timestamp_preserves_valid_row(clean, bad_timestamp):
+    timestamp = int(pd.Timestamp("2026-12-10 10:00", tz="Asia/Kolkata").timestamp())
+    data = dict(timestamp=[bad_timestamp, timestamp], open=[10, 10],
+                high=[12, 12], low=[9, 9], close=[11, 11])
+    assert len(clean(data)) == 1
+
+
+def test_missing_ohlc_column_fails_explicitly(clean):
+    timestamp = int(pd.Timestamp("2026-12-10 10:00", tz="Asia/Kolkata").timestamp())
+    with pytest.raises(ValueError, match="Incomplete Dhan candle response"):
+        clean(dict(timestamp=[timestamp], open=[10], high=[12], low=[9]))
