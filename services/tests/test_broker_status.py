@@ -332,3 +332,45 @@ def test_profile_cache_uses_one_credential_snapshot(monkeypatch):
     assert dhan_status.cached_dhan_profile()["authenticated"] is True
     assert observed == [old["access_token"], new["access_token"]]
     assert resolver.call_count == 2
+
+
+def test_dhan_env_atomic_write_failure_preserves_original(tmp_path, monkeypatch):
+    import pytest
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / ".env"
+    path.write_text("EXISTING=value\n", encoding="utf-8")
+
+    def fail_replace(*args):
+        raise OSError("simulated replacement failure")
+
+    monkeypatch.setattr(broker_api.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="simulated replacement failure"):
+        broker_api._write_env_values(path, {"NEW_KEY": "new-value"})
+    assert path.read_text(encoding="utf-8") == "EXISTING=value\n"
+    assert set(p.name for p in tmp_path.iterdir()) == {".env", ".env.lock"}
+
+
+def test_dhan_env_concurrent_updates_preserve_values_and_permissions(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from stat import S_IMODE
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / ".env"
+    path.write_text("# existing\nEXISTING=value\n", encoding="utf-8")
+    path.chmod(0o644)
+    barrier = Barrier(8)
+
+    def update(index):
+        barrier.wait(timeout=15)
+        broker_api._write_env_values(path, {f"KEY_{index}": str(index)})
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(update, range(8)))
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert "# existing" in lines
+    assert "EXISTING=value" in lines
+    assert all(f"KEY_{i}={i}" in lines for i in range(8))
+    assert S_IMODE(path.stat().st_mode) == 0o600
+    assert S_IMODE((tmp_path / ".env.lock").stat().st_mode) == 0o600
