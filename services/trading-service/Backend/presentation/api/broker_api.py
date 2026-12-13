@@ -556,6 +556,10 @@ def dhan_login(payload: DhanLoginRequest, _role: str = Depends(require_roles("ad
         # must not alter the broker used by other sessions in this process.
         raise HTTPException(status_code=403, detail="Only admins or ops can change global Dhan credentials.")
     credentials = {"client_id": payload.client_id.strip(), "access_token": payload.access_token.strip()}
+    # Environment files are line-oriented; reject injected configuration lines.
+    if any(not value or any(char in value for char in ("\r", "\n", "\x00"))
+           for value in credentials.values()):
+        raise HTTPException(status_code=400, detail="Invalid Dhan credential format.")
     status = validate_dhan_credentials(credentials)
     if not status.get("connected") or not status.get("authenticated"):
         # Never publish rejected candidate credentials or persist them to disk.
