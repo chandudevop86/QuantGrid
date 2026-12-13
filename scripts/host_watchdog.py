@@ -234,8 +234,12 @@ def main() -> int:
     from watchdog_ai import telegram_status
     report["telegram"] = telegram_status(report)
     if os.getenv("QUANTGRID_TELEGRAM_DASHBOARD_ENABLED") == "true":
-        from dashboard_telegram import dashboard_notifications, read_engineering_events
-        report["dashboard_telegram"] = dashboard_notifications(report, events=read_engineering_events())
+        from dashboard_telegram import dashboard_notifications, read_engineering_events, read_engineering_dashboard, _valid_event
+        engineering = read_engineering_dashboard()
+        events = list(read_engineering_events())
+        if engineering and isinstance(engineering.get("events"), list):
+            events.extend(event for event in engineering["events"][:100] if _valid_event(event))
+        report["dashboard_telegram"] = dashboard_notifications(report, events=events, engineering=engineering)
     else:
         report["dashboard_telegram"] = {"delivered": 0, "reason": "disabled"}
     print(json.dumps(report, separators=(",", ":")))
