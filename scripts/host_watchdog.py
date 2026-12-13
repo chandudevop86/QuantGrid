@@ -233,6 +233,8 @@ def main() -> int:
     report["notification"] = notify_status(report)
     from watchdog_ai import telegram_status
     report["telegram"] = telegram_status(report)
+    from dashboard_telegram import dashboard_notifications, read_engineering_events
+    report["dashboard_telegram"] = dashboard_notifications(report, events=read_engineering_events())
     print(json.dumps(report, separators=(",", ":")))
     return 0 if report["healthy"] else 1
 
