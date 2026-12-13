@@ -100,3 +100,31 @@ class DashboardTelegramTests(TelegramTransitionTests):
         with patch.dict(os.environ, {"QUANTGRID_TELEGRAM_DASHBOARD_ENABLED": "false"}):
             self.assertEqual(dashboard_notifications(self.healthy, state_dir=self.state)["reason"], "disabled")
             self.send.assert_not_called()
+
+
+class EngineeringDashboardTests(unittest.TestCase):
+    def test_exact_head_ci_and_event_transitions(self):
+        from engineering_dashboard import collect, events_for
+        sha = "a" * 40
+        def fetch(path):
+            if path.startswith("/pulls"):
+                return [{"number": 237, "head": {"sha": sha}}]
+            return {"total_count": 3, "workflow_runs": [
+                {"name": "CI", "head_sha": sha, "status": "completed", "conclusion": "success"},
+                {"name": "CI", "head_sha": sha, "status": "completed", "conclusion": "failure"},
+                {"name": "Security", "head_sha": "b" * 40, "status": "completed", "conclusion": "success"},
+            ]}
+        snapshot = collect(fetch)
+        self.assertEqual(snapshot["rows"], [{"pr": 237, "sha": sha, "passed": 1, "failed": 0}])
+        self.assertEqual(events_for(snapshot, {})[0]["kind"], "fix_committed")
+        self.assertEqual(events_for(snapshot, snapshot), [])
+
+    def test_stale_evidence_is_not_reported_as_current(self):
+        from datetime import datetime, timezone, timedelta
+        from dashboard_telegram import engineering_summary
+        now = datetime.now(timezone.utc)
+        data = {"observed_at": (now - timedelta(hours=3)).isoformat(), "rows": []}
+        self.assertIn("stale", engineering_summary(data, now))
+        data["observed_at"] = now.isoformat()
+        data["rows"] = [{"pr": 237, "passed": 4, "failed": 2}]
+        self.assertIn("4/6 passed, 2 failed", engineering_summary(data, now))
