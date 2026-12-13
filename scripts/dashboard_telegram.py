@@ -25,7 +25,7 @@ def _event_message(event):
     return f"QuantGrid engineering: {event['kind']} | PR #{pr} | commit {sha[:12]}"
 
 
-def dashboard_notifications(report, *, state_dir=STATE, now=None, events=()):
+def dashboard_notifications(report, *, state_dir=STATE, now=None, events=(), engineering=None):
     if os.getenv("QUANTGRID_TELEGRAM_DASHBOARD_ENABLED") != "true":
         return {"delivered": 0, "reason": "disabled"}
     token = os.getenv("QUANTGRID_TELEGRAM_BOT_TOKEN", "")
@@ -50,7 +50,7 @@ def dashboard_notifications(report, *, state_dir=STATE, now=None, events=()):
             if clock.hour >= 8 and previous.get("day") != day:
                 checks = report["checks"]
                 good = sum(c.get("ok") is True for c in checks)
-                pending.append(("daily", day, f"QuantGrid Master Dashboard | {day} IST\nHost checks: {good}/{len(checks)} healthy\nRead-only watchdog; trading mode and CI not independently verified."))
+                pending.append(("daily", day, f"QuantGrid Master Dashboard | {day} IST\nHost checks: {good}/{len(checks)} healthy\nRead-only watchdog; trading mode not independently verified.\n{engineering_summary(engineering, clock)}"))
             for event in events:
                 message = _event_message(event)
                 key = hashlib.sha256(message.encode()).hexdigest()
@@ -101,3 +101,34 @@ def _valid_event(event):
         return True
     except ValueError:
         return False
+
+
+def read_engineering_dashboard(state_dir=STATE):
+    try:
+        with (state_dir / "engineering-dashboard.json").open("rb") as stream:
+            raw = stream.read(131073)
+        if len(raw) > 131072:
+            return None
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def engineering_summary(data, now):
+    try:
+        age = (now - datetime.fromisoformat(data["observed_at"])).total_seconds()
+        if not 0 <= age <= 7200:
+            raise ValueError("stale")
+        rows = data["rows"]
+        if not isinstance(rows, list) or len(rows) > 100:
+            raise ValueError("invalid rows")
+        lines = []
+        for row in rows:
+            pr, passed, failed = row["pr"], row["passed"], row["failed"]
+            if any(type(v) is not int for v in (pr, passed, failed)) or not (pr > 0 and 0 <= passed <= 6 and 0 <= failed <= 6 - passed):
+                raise ValueError("invalid counts")
+            lines.append(f"PR #{pr}: {passed}/6 passed, {failed} failed")
+        return "GitHub CI (observed):\n" + "\n".join(lines)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return "GitHub CI: unavailable or stale"
