@@ -801,7 +801,9 @@ def _dhan_option_rows(symbol: str, strikes: list[int]) -> tuple[list[dict[str, A
                             raise RuntimeError("Dhan option-chain coordination unavailable; expiry publication failed.")
                 check_lease()
                 if lock_token:
-                    if not redis_service.start_cooldown("dhan-option-chain-spacing", ttl_seconds=5):
+                    if not redis_service.start_cooldown_if_lock_owner(
+                        _DHAN_OPTION_FETCH_LOCK_NAME, lock_token, "dhan-option-chain-spacing", ttl_seconds=5
+                    ):
                         raise RuntimeError("Dhan option-chain coordination unavailable; retry later.")
                 chain_payload = _dhan_option_provider_payload("optionchain", base_body | {"Expiry": expiry})
                 check_lease()
