@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import fcntl
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -371,6 +373,18 @@ def _env_file_path() -> Path:
 
 
 def _write_env_values(path: Path, values: dict[str, str]) -> None:
+    # Lock a stable sibling inode, not the file replaced by os.replace.
+    lock_path = path.with_name(path.name + ".lock")
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        _write_env_values_locked(path, values)
+    finally:
+        os.close(fd)
+
+
+def _write_env_values_locked(path: Path, values: dict[str, str]) -> None:
     existing: dict[str, str] = {}
     order: list[str] = []
     if path.exists():
@@ -394,7 +408,21 @@ def _write_env_values(path: Path, values: dict[str, str]) -> None:
             lines.append(f"{item}={existing[item]}")
         else:
             lines.append(item)
-    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write("\n".join(lines).rstrip() + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 @router.get("/status")
@@ -523,10 +551,10 @@ def dhan_option_chain_status(
 
 @router.post("/dhan/login")
 def dhan_login(payload: DhanLoginRequest, _role: str = Depends(require_roles("admin", "trader", "ops"))):
-    if payload.persist and _role not in {"admin", "ops"}:
+    if _role not in {"admin", "ops"}:
         # Authorize before mutating process-wide credentials. A rejected request
         # must not alter the broker used by other sessions in this process.
-        raise HTTPException(status_code=403, detail="Only admins or ops can persist global Dhan credentials.")
+        raise HTTPException(status_code=403, detail="Only admins or ops can change global Dhan credentials.")
     credentials = {"client_id": payload.client_id.strip(), "access_token": payload.access_token.strip()}
     status = validate_dhan_credentials(credentials)
     if not status.get("connected") or not status.get("authenticated"):
