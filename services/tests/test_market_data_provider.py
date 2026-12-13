@@ -1099,7 +1099,7 @@ def test_dhan_production_refresh_fails_closed(monkeypatch, lock_token, spacing, 
     monkeypatch.setattr(market_api.redis_service, "cooldown_remaining",
                         lambda name, **kw: spacing if name == "dhan-option-chain-spacing" else None)
     monkeypatch.setattr(market_api.redis_service, "start_cooldown", lambda *a, **kw: write_ok)
-    monkeypatch.setattr(market_api.redis_service, "get_json", lambda key: None)
+    monkeypatch.setattr(market_api.redis_service, "get_json", lambda key: "2026-12-31" if ":expiry:" in key else None)
     released = []
     monkeypatch.setattr(market_api.redis_service, "release_lock", lambda name, token: released.append(token))
     monkeypatch.setattr(market_api, "_dhan_option_provider_payload",
@@ -1433,3 +1433,43 @@ def test_dhan_ohlc_validation_and_index_segment(monkeypatch):
         assert not module._valid_ohlc(row)
     monkeypatch.delenv("DHAN_EXCHANGE_SEGMENT_FINNIFTY", raising=False)
     assert module._exchange_segment("FINNIFTY") == "IDX_I"
+
+
+def test_dhan_chain_spacing_starts_after_slow_expiry(monkeypatch):
+    from Backend.presentation.api import market_api
+
+    clock = [100.0]
+    deadlines = {}
+    calls = []
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setattr(market_api, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_COOLDOWN_UNTIL", 0.0)
+    monkeypatch.setattr(market_api, "_DHAN_OPTION_CACHE", {})
+    redis = market_api.redis_service
+    monkeypatch.setattr(redis, "acquire_lock", lambda *a, **kw: "owner")
+    monkeypatch.setattr(redis, "renew_lock", lambda *a, **kw: True)
+    monkeypatch.setattr(redis, "release_lock", lambda *a: True)
+    monkeypatch.setattr(redis, "get_json", lambda key: None)
+    monkeypatch.setattr(redis, "set_json_if_lock_owner", lambda *a, **kw: True)
+    monkeypatch.setattr(redis, "cooldown_remaining",
+                        lambda name, **kw: max(0, deadlines.get(name, 0) - clock[0]))
+
+    def start(name, *, ttl_seconds):
+        deadlines[name] = clock[0] + ttl_seconds
+        return True
+
+    def provider(path, body):
+        calls.append(path)
+        if path.endswith("expirylist"):
+            clock[0] += 6
+            return {"status": "success", "data": ["2026-12-31"]}
+        return {"status": "success", "data": {"oc": {
+            "23400": {"ce": {"last_price": 100}},
+        }}}
+
+    monkeypatch.setattr(redis, "start_cooldown", start)
+    monkeypatch.setattr(market_api, "_dhan_option_provider_payload", provider)
+    market_api._dhan_option_rows("NIFTY", [23400])
+    with pytest.raises(RuntimeError, match="request spacing active"):
+        market_api._dhan_option_rows("NIFTY", [23400])
+    assert calls == ["optionchain/expirylist", "optionchain"]
