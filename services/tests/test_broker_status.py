@@ -226,7 +226,7 @@ def test_trader_cannot_persist_global_dhan_credentials(app_client, monkeypatch):
     from Backend.presentation.api import broker_api
     from conftest import make_admin_headers
 
-    monkeypatch.setattr(broker_api, "check_dhan_profile", lambda: {"provider": "dhan", "connected": True, "error": None})
+    monkeypatch.setattr(broker_api, "validate_dhan_credentials", lambda credentials: {"provider": "dhan", "connected": True, "authenticated": True, "error": None})
     monkeypatch.setenv("QUANTGRID_BROKER_PROVIDER", "existing-provider")
     monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "existing-client")
     monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "existing-token")
@@ -332,3 +332,44 @@ def test_profile_cache_uses_one_credential_snapshot(monkeypatch):
     assert dhan_status.cached_dhan_profile()["authenticated"] is True
     assert observed == [old["access_token"], new["access_token"]]
     assert resolver.call_count == 2
+
+
+def test_dhan_login_rejected_candidate_preserves_credentials(tmp_path, monkeypatch):
+    import pytest
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / ".env"
+    original = "QUANTGRID_BROKER_ACCESS_TOKEN=existing-token\n"
+    path.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(broker_api, "_env_file_path", lambda: path)
+    monkeypatch.setenv("QUANTGRID_BROKER_PROVIDER", "dhan")
+    monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "existing-client")
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "existing-token")
+
+    def reject(credentials):
+        assert credentials == {"client_id": "candidate-client", "access_token": "candidate-token"}
+        assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
+        return {"connected": False, "authenticated": False, "error": "invalid_token"}
+
+    monkeypatch.setattr(broker_api, "validate_dhan_credentials", reject)
+    for persist in (True, False):
+        with pytest.raises(HTTPException) as error:
+            broker_api.dhan_login(broker_api.DhanLoginRequest(
+                client_id="candidate-client", access_token="candidate-token", persist=persist
+            ), _role="admin")
+        assert error.value.status_code == 400
+        assert os.environ["QUANTGRID_BROKER_CLIENT_ID"] == "existing-client"
+        assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
+        assert path.read_text(encoding="utf-8") == original
+
+
+def test_dhan_candidate_validation_does_not_publish(monkeypatch):
+    monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "existing-client")
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "existing-token")
+    monkeypatch.setattr(dhan_status, "urlopen", lambda *args, **kwargs: _FakeResponse())
+    result = dhan_status.validate_dhan_credentials(
+        {"client_id": "1234567890", "access_token": "candidate-token"}
+    )
+    assert result["authenticated"] is True
+    assert os.environ["QUANTGRID_BROKER_CLIENT_ID"] == "existing-client"
+    assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
