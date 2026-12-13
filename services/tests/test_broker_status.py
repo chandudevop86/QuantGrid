@@ -100,12 +100,12 @@ def test_dhan_profile_cache_reuses_health_and_invalidates_for_new_credentials(mo
     monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "1234567890")
     calls = 0
 
-    def profile_check(timeout=8.0):
+    def profile_check(credentials, *, timeout):
         nonlocal calls
         calls += 1
         return {"provider": "dhan", "connected": True, "timeout": timeout}
 
-    monkeypatch.setattr(dhan_status, "check_dhan_profile", profile_check)
+    monkeypatch.setattr(dhan_status, "_check_dhan_profile", profile_check)
 
     first = dhan_status.cached_dhan_profile(timeout=1.5)
     second = dhan_status.cached_dhan_profile(timeout=1.5)
@@ -308,3 +308,27 @@ def test_dhan_profile_transport_errors_are_sanitized(monkeypatch):
         assert secret not in str(status)
         if expected == "http_503":
             assert "token" not in status["message"].lower()
+
+
+def test_profile_cache_uses_one_credential_snapshot(monkeypatch):
+    from unittest.mock import Mock
+    old = {"client_id": "1234567890", "access_token": "old-test-token"}
+    new = {"client_id": "1234567890", "access_token": "new-test-token"}
+    resolver = Mock(side_effect=[old, new])
+    monkeypatch.setattr(dhan_status, "dhan_credentials", resolver)
+    monkeypatch.setattr(dhan_status, "_PROFILE_CACHE",
+                        {"key": None, "expires_at": 0.0, "status": None})
+    observed = []
+
+    def request(req, **kwargs):
+        observed.append(req.get_header("Access-token"))
+        if observed[-1] == old["access_token"]:
+            raise HTTPError("https://api.dhan.co/v2/profile", 401,
+                            "unauthorized", {}, BytesIO(b"{}"))
+        return _FakeResponse()
+
+    monkeypatch.setattr(dhan_status, "urlopen", request)
+    assert dhan_status.cached_dhan_profile()["authenticated"] is False
+    assert dhan_status.cached_dhan_profile()["authenticated"] is True
+    assert observed == [old["access_token"], new["access_token"]]
+    assert resolver.call_count == 2
