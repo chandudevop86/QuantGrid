@@ -291,3 +291,36 @@ def test_standalone_analysis_does_not_mutate_provider_response(monkeypatch):
     monkeypatch.setattr(analysis, "analyze_market_structure", lambda *a, **k: {})
     analysis.run_live_analysis(analysis.LiveAnalysisPayload(symbol="NIFTY"))
     assert response["candles"][0]["close"] == 100
+
+
+def test_provider_outage_fallback_blocks_auto_execution(monkeypatch):
+    from Backend.application import live_analysis_worker as analysis
+    from Backend.application.market_data_service import MarketDataService
+    from types import SimpleNamespace
+
+    class OfflineDhan:
+        provider_name = "dhan"
+
+        def get_candles(self, *args):
+            raise OSError("simulated provider outage")
+
+    service = MarketDataService(provider=OfflineDhan())
+    cached = {"candles": [{"timestamp": "2026-12-11T09:15:00+05:30", "close": 100}], "source": "live"}
+    monkeypatch.setattr(service, "_assert_provider_allowed", lambda mode: None)
+    monkeypatch.setattr(service, "_cache_get", lambda key, allow_expired=False: cached if allow_expired else None)
+    import Backend.application.market_data_service as market
+    monkeypatch.setattr(market, "_candles_fresh", lambda *a: True)
+    fallback = service.get_candles("NIFTY", "1m")
+    assert fallback["cache_status"] == "provider_error_fallback"
+    assert fallback["provider_error"] is True
+    monkeypatch.setattr(analysis, "get_candles", lambda *a, **k: fallback)
+    monkeypatch.setattr(analysis.TradingService, "run_strategy", lambda *a, **k: [])
+    monkeypatch.setattr(analysis, "split_signals", lambda *a, **k: ([], [], []))
+    monkeypatch.setattr(analysis, "validate_signals", lambda *a, **k: ([], "dhan"))
+    monkeypatch.setattr(analysis, "analyze_market_structure", lambda *a, **k: {})
+    monkeypatch.setattr(analysis, "kill_switch_status", lambda: {"active": False})
+    monkeypatch.setattr(analysis, "validate_live_candle", lambda *a, **k: SimpleNamespace(
+        valid_for_execution=True, market_status="LIVE MARKET", model_dump=lambda: {}))
+    result = analysis.run_live_analysis(analysis.LiveAnalysisPayload(symbol="NIFTY", auto_trade=True))
+    assert result["auto_trade_blocked_reason"] == "MARKET_DATA_NOT_EXECUTABLE: PROVIDER_ERROR_FALLBACK"
+    assert result["trades"] == []
