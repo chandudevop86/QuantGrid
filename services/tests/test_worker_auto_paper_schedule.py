@@ -324,3 +324,21 @@ def test_provider_outage_fallback_blocks_auto_execution(monkeypatch):
     result = analysis.run_live_analysis(analysis.LiveAnalysisPayload(symbol="NIFTY", auto_trade=True))
     assert result["auto_trade_blocked_reason"] == "MARKET_DATA_NOT_EXECUTABLE: PROVIDER_ERROR_FALLBACK"
     assert result["trades"] == []
+
+
+def test_generic_paper_persistence_rechecks_candle_readiness(monkeypatch):
+    from Backend.application import live_analysis_worker as analysis
+    from types import SimpleNamespace
+
+    signal = SimpleNamespace()
+    monkeypatch.setattr(analysis, "validate_execution_constraints",
+                        lambda signal: SimpleNamespace(accepted=True))
+    monkeypatch.setattr(analysis.ExecutionEngine, "order_from_signal", lambda *a: object())
+    monkeypatch.setattr(analysis, "requested_quantity", lambda signal: 1)
+    monkeypatch.setattr(analysis, "apply_order_constraints", lambda *a: object())
+    def forbidden(*args, **kwargs):
+        raise AssertionError("stale candle must not persist a paper trade")
+    monkeypatch.setattr(analysis, "create_paper_trade", forbidden)
+    result = analysis._generate_paper_trades([signal], candle_ready=lambda: False)
+    assert result[0]["status"] == "no_trade"
+    assert result[0]["reason"] == "MARKET_DATA_NOT_EXECUTABLE: COMPLETED_CANDLE_REQUIRED"
