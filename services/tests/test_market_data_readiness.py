@@ -101,7 +101,7 @@ def test_exact_close_disables_execution_and_requires_final_candle():
 def test_completed_session_rejects_future_and_after_close_candles():
     settings = CandleValidationSettings(holidays=set())
     close = datetime(2026, 12, 9, 15, 30, tzinfo=IST)
-    for latest in (close + timedelta(minutes=1), close + timedelta(hours=1)):
+    for latest in (close, close + timedelta(minutes=1), close + timedelta(hours=1)):
         result = stored_market_data_readiness(latest, now=close + timedelta(minutes=2), settings=settings)
         assert result["healthy"] is False
         assert result["execution_fresh"] is False
