@@ -42,7 +42,7 @@ def test_storage_drops_entire_offset_only_batch_without_writing(monkeypatch):
         market_data_store, "_db_store_candles",
         lambda **kwargs: writes.append(kwargs),
     )
-    market_data_store.store_candles(
+    count = market_data_store.store_candles(
         symbol="NIFTY", market_symbol="^NSEI", interval="1m",
         source="demo", candles=[_bar("2026-10-01T09:03:15+00:00")],
     )
