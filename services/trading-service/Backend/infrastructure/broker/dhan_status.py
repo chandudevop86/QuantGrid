@@ -12,10 +12,11 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from Backend.infrastructure.http_safety import require_https_url
+from Backend.core.credential_lock import DHAN_CREDENTIAL_LOCK
 
 
 DHAN_PROFILE_URL = "https://api.dhan.co/v2/profile"
-DHAN_CREDENTIAL_LOCK = threading.RLock()
+
 _PROFILE_CACHE_LOCK = threading.Lock()
 _PROFILE_CACHE: dict[str, Any] = {"key": None, "expires_at": 0.0, "status": None}
 
