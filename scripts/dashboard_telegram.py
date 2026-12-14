@@ -22,6 +22,11 @@ def _event_message(event):
     if type(pr) is not int or not 1 <= pr <= 1000000 or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha):
         raise ValueError("invalid evidence")
     # Only structured, allowlisted fields; never relay arbitrary logs or secrets.
+    run_id = event.get("run_id")
+    if run_id is not None:
+        if not isinstance(run_id, str) or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", run_id):
+            raise ValueError("invalid run ID")
+        return f"QuantGrid V4 (publisher-reported): {event['kind']} | PR #{pr} | commit {sha[:12]} | run {run_id}"
     return f"QuantGrid engineering: {event['kind']} | PR #{pr} | commit {sha[:12]}"
 
 
@@ -80,7 +85,7 @@ def dashboard_notifications(report, *, state_dir=STATE, now=None, events=(), eng
             Path(temporary).unlink(missing_ok=True)
 
 
-def read_engineering_events(state_dir=STATE):
+def read_engineering_events(state_dir=STATE / 'engineering'):
     """Read a bounded, trusted local snapshot supplied by an authorized producer."""
     try:
         with (state_dir / "engineering-events.json").open("rb") as stream:
@@ -103,7 +108,7 @@ def _valid_event(event):
         return False
 
 
-def read_engineering_dashboard(state_dir=STATE):
+def read_engineering_dashboard(state_dir=STATE / 'engineering'):
     try:
         with (state_dir / "engineering-dashboard.json").open("rb") as stream:
             raw = stream.read(131073)
