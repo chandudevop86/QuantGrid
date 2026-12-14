@@ -113,3 +113,29 @@ def test_open_boundary_does_not_accept_previous_session_for_execution():
     latest = datetime(2026, 12, 8, 15, 29, tzinfo=IST)
     for now in (opening - timedelta(seconds=1), opening):
         assert stored_market_data_readiness(latest, now=now, settings=settings)["execution_fresh"] is False
+
+
+def test_opening_bar_pending_is_bounded_and_never_execution_fresh():
+    settings = CandleValidationSettings(holidays=set(), delayed_feed_tolerance_seconds=60)
+    opening = datetime(2026, 12, 14, 9, 15, tzinfo=IST)
+    previous = datetime(2026, 12, 11, 15, 29, tzinfo=IST)
+    for seconds in (0, 59, 119):
+        result = stored_market_data_readiness(previous, now=opening + timedelta(seconds=seconds), settings=settings)
+        assert result["healthy"] is True
+        assert result["execution_fresh"] is False
+        assert result["reason"] == "opening_bar_pending"
+    result = stored_market_data_readiness(previous, now=opening + timedelta(seconds=120), settings=settings)
+    assert result["healthy"] is False
+    assert result["execution_fresh"] is False
+
+
+def test_opening_window_does_not_mask_missing_old_or_future_data():
+    settings = CandleValidationSettings(holidays=set())
+    opening = datetime(2026, 12, 14, 9, 15, tzinfo=IST)
+    for latest in (None, datetime(2026, 12, 10, 15, 29, tzinfo=IST), opening + timedelta(seconds=1)):
+        result = stored_market_data_readiness(latest, now=opening, settings=settings)
+        assert result["healthy"] is False
+        assert result["execution_fresh"] is False
+    result = stored_market_data_readiness(opening, now=opening + timedelta(minutes=1), settings=settings)
+    assert result["healthy"] is True
+    assert result["execution_fresh"] is True
