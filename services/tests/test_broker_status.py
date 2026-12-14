@@ -458,3 +458,56 @@ def test_dhan_login_rejects_configuration_line_injection(monkeypatch):
             ), _role="admin")
         assert error.value.status_code == 400
         assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
+
+
+def test_dhan_login_publication_lock(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / ".env"
+    monkeypatch.setattr(broker_api, "_env_file_path", lambda: path)
+    monkeypatch.setenv("QUANTGRID_BROKER_PROVIDER", "dhan")
+    monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "initial-client")
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "initial-token")
+    persisted, release, validated = Event(), Event(), Event()
+    original_write = broker_api._write_env_values
+
+    def validate(credentials):
+        if credentials["client_id"] == "second-client":
+            validated.set()
+        return {"connected": True, "authenticated": True}
+
+    def write(target, values):
+        original_write(target, values)
+        if values["QUANTGRID_BROKER_CLIENT_ID"] == "first-client":
+            persisted.set()
+            assert release.wait(10)
+
+    monkeypatch.setattr(broker_api, "validate_dhan_credentials", validate)
+    monkeypatch.setattr(broker_api, "_write_env_values", write)
+
+    def login(prefix):
+        return broker_api.dhan_login(broker_api.DhanLoginRequest(
+            client_id=prefix + "-client", access_token=prefix + "-token", persist=True
+        ), _role="admin")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(login, "first")
+        try:
+            assert persisted.wait(10)
+            second = pool.submit(login, "second")
+            assert validated.wait(10)
+            acquired = dhan_status.DHAN_CREDENTIAL_LOCK.acquire(blocking=False)
+            if acquired:
+                dhan_status.DHAN_CREDENTIAL_LOCK.release()
+            assert not acquired
+        finally:
+            release.set()
+        first.result(timeout=10)
+        second.result(timeout=10)
+    assert dhan_status.dhan_credentials() == {
+        "client_id": "second-client", "access_token": "second-token",
+    }
+    assert "QUANTGRID_BROKER_CLIENT_ID=second-client" in path.read_text()
+    assert "QUANTGRID_BROKER_ACCESS_TOKEN=second-token" in path.read_text()
