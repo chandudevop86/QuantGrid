@@ -215,12 +215,12 @@ def run_live_analysis(payload: LiveAnalysisPayload, *, snapshot: dict | None = N
         market_status = str(getattr(candle_validation, "market_status", "UNKNOWN"))
         if halt.get("active"):
             auto_trade_blocked_reason = f"KILL_SWITCH_ACTIVE: {halt.get('reason') or 'Trading halted'}"
-        elif not stored_market_data_readiness(candles[-1].get("timestamp") if candles else None, interval_seconds=_interval_seconds(payload.interval))["execution_fresh"]:
-            auto_trade_blocked_reason = "MARKET_DATA_NOT_EXECUTABLE: COMPLETED_CANDLE_REQUIRED"
         elif not bool(getattr(candle_validation, "valid_for_execution", False)):
             auto_trade_blocked_reason = f"MARKET_DATA_NOT_EXECUTABLE: {market_status}"
         elif market_status.upper() != "LIVE MARKET":
             auto_trade_blocked_reason = f"MARKET_NOT_LIVE_FOR_EXECUTION: {market_status}"
+        elif not stored_market_data_readiness(candles[-1].get("timestamp") if candles else None, interval_seconds=_interval_seconds(payload.interval))["execution_fresh"]:
+            auto_trade_blocked_reason = "MARKET_DATA_NOT_EXECUTABLE: COMPLETED_CANDLE_REQUIRED"
 
     # An explicit PAPER-ONLY option pilot must never treat underlying NIFTY
     # spot signals as filled CE/PE contracts. Select a verified candidate
