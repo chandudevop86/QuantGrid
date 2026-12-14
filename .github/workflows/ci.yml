@@ -93,6 +93,7 @@ jobs:
           QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
         run: |
           PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs --timeout=60 services/tests/test_broker_status.py::test_dhan_login_publication_lock services/tests/test_broker_status.py::test_settings_access_waits_for_credential_publication services/tests/test_broker_status.py::test_dhan_provider_health_waits_for_credential_publication
+          PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs -o addopts='' --timeout=60 services/tests/test_broker_status.py -k 'dhan_renewal or shared_dhan_credentials or dhan_sdk_rejects_expired_credentials'
       - name: Pytest with coverage
         env:
           QUANTGRID_ENV: local
