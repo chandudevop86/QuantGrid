@@ -22,7 +22,9 @@ from Backend.application.market_data_store import market_data_summary
 from Backend.domain.security.audit import write_audit_log
 from Backend.domain.security.models import User
 from Backend.infrastructure.broker.broker_client import broker_capabilities, broker_client_for_mode
-from Backend.infrastructure.broker.dhan_status import cached_dhan_profile, check_dhan_profile, validate_dhan_credentials
+from Backend.infrastructure.broker.dhan_status import (
+    DHAN_CREDENTIAL_LOCK, cached_dhan_profile, check_dhan_profile, validate_dhan_credentials,
+)
 from Backend.presentation.api.roles import current_user, require_roles
 from Backend.presentation.api.upstream_errors import upstream_service_error
 from sqlalchemy import text
@@ -569,10 +571,11 @@ def dhan_login(payload: DhanLoginRequest, _role: str = Depends(require_roles("ad
         "QUANTGRID_BROKER_CLIENT_ID": credentials["client_id"],
         "QUANTGRID_BROKER_ACCESS_TOKEN": credentials["access_token"],
     }
-    if payload.persist:
-        _write_env_values(_env_file_path(), values)
-    os.environ.update(values)
-    settings = reload_settings()
+    with DHAN_CREDENTIAL_LOCK:
+        if payload.persist:
+            _write_env_values(_env_file_path(), values)
+        os.environ.update(values)
+        settings = reload_settings()
     status["saved"] = bool(payload.persist)
     status["live_trading_enabled"] = settings.live_trading_enabled
     status["broker_live_enabled"] = settings.broker_live_enabled
