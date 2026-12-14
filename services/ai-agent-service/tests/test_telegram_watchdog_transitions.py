@@ -161,3 +161,10 @@ class V4PublisherTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), raw)
             with self.assertRaises(ValueError):
                 publish(dict(event, kind=[]), state)
+
+    def test_malformed_event_does_not_break_reader(self):
+        from dashboard_telegram import read_engineering_events
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            (state / "engineering-events.json").write_text(json.dumps([{"kind": []}]))
+            self.assertEqual(read_engineering_events(state), [])
