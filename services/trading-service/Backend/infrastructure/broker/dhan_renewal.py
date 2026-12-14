@@ -52,7 +52,7 @@ def renew_once(path, *, request=renew_request, validate=validate_dhan_credential
         token = credentials["access_token"]
         if not token or not credentials["client_id"]:
             return "credentials_unavailable"
-        if fence.exists():
+        if fence.exists() or recovery.exists():
             return _recover(path, fence, recovery, credentials, validate, clock, _write_env_values_locked)
         remaining = expiry(token) - clock()
         if remaining <= 0:
@@ -130,12 +130,21 @@ def _recover(path, fence, recovery, credentials, validate, clock, publish):
         publish(path, {"QUANTGRID_BROKER_ACCESS_TOKEN": replacement})
         directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:
-            fence.unlink()
-            os.fsync(directory)
             recovery.unlink()
+            os.fsync(directory)
+            fence.unlink(missing_ok=True)
             os.fsync(directory)
         finally:
             os.close(directory)
         return "renewed"
     except Exception:
         return "reconciliation_required"
+
+
+if __name__ == "__main__":
+    shared = os.getenv("QUANTGRID_DHAN_SHARED_ENV_FILE")
+    if not shared:
+        raise SystemExit("shared credential file not configured")
+    outcome = renew_once(shared)
+    print(outcome)
+    raise SystemExit(0 if outcome in {"disabled", "not_due", "busy", "renewed"} else 1)
