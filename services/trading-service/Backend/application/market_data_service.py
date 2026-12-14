@@ -77,7 +77,7 @@ class MarketDataService:
             if mode != "live":
                 stale = self._cache_get(key, allow_expired=True)
                 if stale and self._is_fresh(stale.get("timestamp")):
-                    return {**stale, "cache_status": "fresh"}
+                    return {**stale, "cache_status": "provider_error_fallback", "provider_error": True}
             raise
         normalized = self._normalize_ltp_payload(symbol, payload)
         self._validate_ltp(normalized, mode=mode)
@@ -189,6 +189,10 @@ class MarketDataService:
         except Exception as exc:
             errors.append(str(exc))
 
+        for kind, payload in (("ltp", ltp_payload), ("candles", candle_payload)):
+            if (payload or {}).get("provider_error"):
+                errors.append(f"{kind}: provider retrieval failed; cached fallback used")
+
         # Probe first, then collect provider health so a paper-mode failover reports
         # the provider that actually served this health check rather than stale state
         # from before the probe.
@@ -236,7 +240,7 @@ class MarketDataService:
             "latest_fetch_at": latest_fetch_at,
             "last_tick_time": (ltp_payload or {}).get("timestamp"),
             "feed_delay_seconds": (ltp_payload or candle_payload or {}).get("feed_delay_seconds"),
-            "cache_status": (ltp_payload or candle_payload or {}).get("cache_status", "miss"),
+            "cache_status": "provider_error_fallback" if any((payload or {}).get("provider_error") for payload in (ltp_payload, candle_payload)) else (ltp_payload or candle_payload or {}).get("cache_status", "miss"),
             "fresh": feed_fresh,
             "stale": not feed_fresh,
             "degraded": bool(errors or failover_used or not feed_fresh),
