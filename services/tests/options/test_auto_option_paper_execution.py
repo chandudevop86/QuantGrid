@@ -223,3 +223,23 @@ def test_stop_loss_gap_uses_actual_bid_and_closes_once(execution, direction):
     rows = list_option_positions(execution.path)
     assert len(rows) == 1
     assert rows[0]["status"] == "closed"
+
+
+def test_scanner_candle_expiring_during_quote_fetch_blocks_new_fill(execution, monkeypatch):
+    ready = True
+    original = service.contract_quotes
+
+    def fetch(ids):
+        nonlocal ready
+        result = original(ids)
+        ready = False
+        return result
+
+    monkeypatch.setattr(service, "contract_quotes", fetch)
+    result = service.execute_option_paper(
+        execution.signal, capital=100000, risk_pct=1, rr_ratio=2,
+        candle_ready=lambda: ready,
+    )
+    assert result["status"] == "no_trade"
+    assert result["reason"] == "MARKET_DATA_NOT_EXECUTABLE: COMPLETED_CANDLE_REQUIRED"
+    assert list_option_positions(execution.path) == []
