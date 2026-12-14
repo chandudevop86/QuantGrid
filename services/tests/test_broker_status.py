@@ -607,3 +607,21 @@ def test_dhan_sdk_rejects_expired_credentials(monkeypatch):
     for factory in (dhan_sdk.dhan_sdk_client, dhan_sdk.dhan_market_feed_class):
         with pytest.raises(dhan_sdk.DhanSdkUnavailable, match="token expired"):
             factory()
+
+
+def test_shared_dhan_credentials_follow_atomic_rotation(tmp_path, monkeypatch):
+    from Backend.infrastructure.broker import dhan_status
+    from Backend.presentation.api import broker_api
+    path = tmp_path / "shared.env"
+    monkeypatch.setenv("QUANTGRID_DHAN_SHARED_ENV_FILE", str(path))
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "stale-process-token")
+    def rotate(token):
+        broker_api._write_env_values(path, {"QUANTGRID_BROKER_CLIENT_ID": "123", "QUANTGRID_BROKER_ACCESS_TOKEN": token})
+    rotate("first-token")
+    assert dhan_status.dhan_credentials() == {"client_id": "123", "access_token": "first-token"}
+    rotate("second-token")
+    assert dhan_status.dhan_credentials() == {"client_id": "123", "access_token": "second-token"}
+    path.chmod(0o644)
+    assert dhan_status.dhan_credentials() == {"client_id": None, "access_token": None}
+    path.unlink()
+    assert dhan_status.dhan_credentials() == {"client_id": None, "access_token": None}
