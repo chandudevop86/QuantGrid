@@ -188,3 +188,16 @@ def test_missing_ingestion_state_blocks_live_readiness(monkeypatch):
         assert result["healthy"] is False
         assert result["execution_fresh"] is False
         assert result["reason"] == "provider_ingestion_unverified"
+
+
+def test_ingestion_success_lease_is_bounded(monkeypatch):
+    from Backend.application.market_data_readiness import publish_ingestion_outcome
+    from Backend.application.redis_service import redis_service
+    writes = []
+    def write(key, payload, *, ttl_seconds):
+        writes.append((payload, ttl_seconds))
+        return True
+    monkeypatch.setattr(redis_service, "set_json", write)
+    assert publish_ingestion_outcome("NIFTY", "1m", True)
+    assert publish_ingestion_outcome("NIFTY", "1m", False)
+    assert writes == [({"healthy": True}, 120), ({"healthy": False}, 86400)]
