@@ -319,6 +319,10 @@ def _run_candle_ingestion():
             continue
 
 
+        if response.get("provider_error"):
+            logger.warning("candle_ingestion_provider_fallback symbol=%s interval=%s", symbol, interval)
+            continue
+
         candles = response.get(
             "candles",
             []
