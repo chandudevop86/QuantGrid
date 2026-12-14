@@ -67,7 +67,22 @@ def stored_market_data_readiness(
 
     if session.market_live:
         max_age = settings.reject_after_seconds + settings.delayed_feed_tolerance_seconds
-        fresh = 0 <= (current - latest).total_seconds() <= max_age
+        opening = datetime.combine(current.date(), settings.market_open, NSE_TIMEZONE)
+        fresh = opening <= latest <= current and (current - latest).total_seconds() <= max_age
+        # A completed opening bar cannot arrive before its interval elapses.
+        # Keep execution blocked; only accept a current previous-session close
+        # during the bounded first-bar delivery window.
+        expected_close = _latest_completed_session_close(current, settings)
+        tolerance = max(int(interval_seconds), settings.delayed_feed_tolerance_seconds)
+        opening_window = max(1, int(interval_seconds)) + settings.delayed_feed_tolerance_seconds
+        if (not fresh and 0 <= (current - opening).total_seconds() < opening_window
+                and expected_close - timedelta(seconds=tolerance) <= latest <= expected_close):
+            return base | {
+                "healthy": True,
+                "execution_fresh": False,
+                "reason": "opening_bar_pending",
+                "max_live_age_seconds": max_age,
+            }
         return base | {
             "healthy": fresh,
             "execution_fresh": fresh,
