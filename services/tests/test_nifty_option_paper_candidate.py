@@ -60,6 +60,10 @@ def test_opt_in_option_paper_analysis_never_places_spot_simulated_trade(monkeypa
         valid_for_execution=True, market_status="LIVE MARKET",
         model_dump=lambda: {"valid_for_execution": True, "market_status": "LIVE MARKET"},
     ))
+    # This test isolates paper option routing; completed-candle readiness
+    # is exercised independently against the real gate.
+    monkeypatch.setattr(worker, "stored_market_data_readiness",
+                        lambda *args, **kwargs: {"execution_fresh": True})
     monkeypatch.setattr(worker, "_paper_option_candidate", lambda signals: {
         "status": "candidate_only", "security_id": "12345", "execution_approved": False,
     })
