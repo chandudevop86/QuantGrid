@@ -21,6 +21,7 @@ jobs:
           python -m unittest discover -s tests -p test_market_history.py
           python -m unittest discover -s tests -p test_market_monitor.py
           PYTHONPATH=../../scripts:. python -m unittest discover -s tests -p test_watchdog_ai.py
+          PYTHONPATH=../../scripts:. python -m unittest discover -v -s tests -p test_telegram_watchdog_transitions.py
           PYTHONPATH=../trading-service:. python -m unittest discover -s tests -p test_market_intelligence.py
 
   ai-pgvector:
