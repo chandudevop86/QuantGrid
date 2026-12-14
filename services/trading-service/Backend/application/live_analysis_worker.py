@@ -215,6 +215,8 @@ def run_live_analysis(payload: LiveAnalysisPayload, *, snapshot: dict | None = N
         market_status = str(getattr(candle_validation, "market_status", "UNKNOWN"))
         if halt.get("active"):
             auto_trade_blocked_reason = f"KILL_SWITCH_ACTIVE: {halt.get('reason') or 'Trading halted'}"
+        elif any(response.get("provider_error") for response in (candles_response, confirmation_response, trend_response, hourly_response)):
+            auto_trade_blocked_reason = "MARKET_DATA_NOT_EXECUTABLE: PROVIDER_ERROR_FALLBACK"
         elif not bool(getattr(candle_validation, "valid_for_execution", False)):
             auto_trade_blocked_reason = f"MARKET_DATA_NOT_EXECUTABLE: {market_status}"
         elif market_status.upper() != "LIVE MARKET":
