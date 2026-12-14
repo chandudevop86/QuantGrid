@@ -274,3 +274,20 @@ def test_strategy_batch_reuses_snapshot_and_isolates_mutations(monkeypatch):
     assert seen == [100, 100]
     worker._run_auto_paper_job({"symbol": "NIFTY", "strategies": ["breakout", "crt_tbs"]})
     assert len(calls) == 8
+
+
+def test_standalone_analysis_does_not_mutate_provider_response(monkeypatch):
+    from Backend.application import live_analysis_worker as analysis
+
+    response = {"candles": [{"timestamp": "2026-12-11T09:15:00+05:30", "close": 100}], "source": "dhan"}
+    def mutate(self, **kwargs):
+        kwargs["data"][0]["close"] = 999
+        return []
+
+    monkeypatch.setattr(analysis, "get_candles", lambda *a, **k: response)
+    monkeypatch.setattr(analysis.TradingService, "run_strategy", mutate)
+    monkeypatch.setattr(analysis, "split_signals", lambda *a, **k: ([], [], []))
+    monkeypatch.setattr(analysis, "validate_signals", lambda *a, **k: ([], "dhan"))
+    monkeypatch.setattr(analysis, "analyze_market_structure", lambda *a, **k: {})
+    analysis.run_live_analysis(analysis.LiveAnalysisPayload(symbol="NIFTY"))
+    assert response["candles"][0]["close"] == 100
