@@ -715,3 +715,23 @@ def test_dhan_renewal_recovers_replacement_without_second_request(tmp_path, monk
     assert calls == [1]
     assert _read_shared_credentials(str(path))["access_token"] == new
     assert not recovery.exists()
+
+    # A crash/failure clearing the fence must leave the replacement recoverable.
+    broker_api._write_env_values(path, {"QUANTGRID_BROKER_CLIENT_ID": "123", "QUANTGRID_BROKER_ACCESS_TOKEN": old})
+    fence = path.with_name(path.name + ".renewal-pending")
+    original_unlink = type(path).unlink
+
+    def fail_fence(self, *args, **kwargs):
+        if self == fence:
+            raise OSError("simulated fence cleanup failure")
+        return original_unlink(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(path), "unlink", fail_fence)
+        assert run() == "reconciliation_required"
+    assert recovery.exists()
+    assert run() == "renewed"
+    assert calls == [1, 1]
+    assert not recovery.exists()
+    assert not fence.exists()
+
