@@ -70,7 +70,7 @@ def test_auto_paper_diagnostics_count_rejections_separately(monkeypatch, caplog)
     analysis = {"signals": [{}], "trades": [
         {"status": "no_trade", "reason": "quantity_below_one_lot"},
     ]}
-    monkeypatch.setattr(worker, "run_live_analysis", lambda payload: analysis)
+    monkeypatch.setattr(worker, "run_live_analysis", lambda payload, **kwargs: analysis)
 
     with caplog.at_level("INFO"):
         result = worker._run_auto_paper_job({"symbol": "NIFTY", "strategies": ["breakout"]})
