@@ -71,14 +71,7 @@ def telegram_status(report, *, state_dir=STATE):
             if previous == signature or (previous is None and not failures):
                 return {"configured": True, "delivered": False, "reason": "no_transition"}
             message = "QuantGrid watchdog: " + ("\n".join(failures) if failures else "Recovered")
-            request = urllib.request.Request(
-                "https://api.telegram.org/bot" + token + "/sendMessage",
-                data=json.dumps({"chat_id": chat, "text": message[:3500]}).encode(),
-                headers={"Content-Type": "application/json"})
-            with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=5) as response:
-                raw = response.read(65537)
-                if len(raw) > 65536 or response.status != 200 or json.loads(raw).get("ok") is not True:
-                    raise ValueError("delivery rejected")
+            send_telegram_message(token, chat, message)
             fd, temporary = tempfile.mkstemp(dir=state_dir)
             with os.fdopen(fd, "w") as stream:
                 json.dump(signature, stream)
@@ -89,3 +82,15 @@ def telegram_status(report, *, state_dir=STATE):
     finally:
         if temporary:
             Path(temporary).unlink(missing_ok=True)
+
+
+def send_telegram_message(token, chat, message):
+    request = urllib.request.Request(
+        "https://api.telegram.org/bot" + token + "/sendMessage",
+        data=json.dumps({"chat_id": chat, "text": message[:3500]}).encode(),
+        headers={"Content-Type": "application/json"})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=5) as response:
+        raw = response.read(65537)
+        if len(raw) > 65536 or response.status != 200 or json.loads(raw).get("ok") is not True:
+            raise ValueError("delivery rejected")
+

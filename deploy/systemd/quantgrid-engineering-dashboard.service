@@ -1,0 +1,18 @@
+[Unit]
+Description=QuantGrid read-only GitHub engineering evidence collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=quantgrid-observer
+Group=quantgrid-observer
+EnvironmentFile=/etc/quantgrid/engineering-dashboard.env
+ExecStart=/usr/bin/python3 /opt/quantgrid-observer/scripts/engineering_dashboard.py
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/quantgrid/engineering
+UMask=0077
+TimeoutStartSec=180
