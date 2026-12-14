@@ -552,3 +552,40 @@ def test_settings_access_waits_for_credential_publication(monkeypatch):
         writing.result(timeout=10)
         assert reading.result(timeout=10) is sentinel
     assert read.is_set()
+
+
+def test_dhan_provider_health_waits_for_credential_publication(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from Backend.core.credential_lock import DHAN_CREDENTIAL_LOCK
+    from Backend.infrastructure.market_data.dhan_provider import DhanProvider
+
+    monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "test-client")
+    monkeypatch.delenv("QUANTGRID_BROKER_ACCESS_TOKEN", raising=False)
+    entered, attempted, release, finished = Event(), Event(), Event(), Event()
+
+    def writer():
+        with DHAN_CREDENTIAL_LOCK:
+            entered.set()
+            assert release.wait(10)
+            monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "test-token")
+
+    def reader():
+        attempted.set()
+        result = DhanProvider().health_check()
+        finished.set()
+        return result
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writing = pool.submit(writer)
+        try:
+            assert entered.wait(10)
+            reading = pool.submit(reader)
+            assert attempted.wait(10)
+            assert not finished.wait(0.1)
+        finally:
+            release.set()
+        writing.result(timeout=10)
+        result = reading.result(timeout=10)
+    assert result["configured"] is True
+    assert result["missing_config"] == []
