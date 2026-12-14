@@ -5,11 +5,14 @@ import logging
 import os
 import time
 from dataclasses import asdict
+from datetime import datetime, timezone, timedelta
+from copy import deepcopy
 from typing import Any
 
 from pydantic import BaseModel
 
-from Backend.application.candle_validation import validate_live_candle
+from Backend.application.candle_validation import validate_live_candle, normalize_timestamp, _interval_seconds
+from Backend.application.market_data_readiness import stored_market_data_readiness
 from Backend.application.dto import serialize_signal
 from Backend.application.job_events import publish_job_update
 from Backend.application.kill_switch import kill_switch_status
@@ -133,15 +136,27 @@ def _paper_option_candidate(signals: list[StrategySignal]) -> dict[str, Any]:
         return {"status": "no_trade", "reason": "option_chain_unavailable"}
 
 
-def run_live_analysis(payload: LiveAnalysisPayload) -> dict[str, Any]:
+def run_live_analysis(payload: LiveAnalysisPayload, *, snapshot: dict | None = None) -> dict[str, Any]:
     execution_mode = payload.execution_mode.strip().lower()
     if execution_mode != "paper":
         raise ValueError("Live auto-trading is disabled; only paper execution is supported.")
 
-    candles_response = get_candles(payload.symbol, interval=payload.interval, period=payload.period)
-    confirmation_response = get_candles(payload.symbol, interval="5m", period=payload.period)
-    trend_response = get_candles(payload.symbol, interval="15m", period=payload.period)
-    hourly_response = get_candles(payload.symbol, interval="1h", period="5d")
+    def load(interval: str, period: str) -> dict:
+        key = (payload.symbol.upper(), interval, period)
+        if snapshot is None:
+            return get_candles(payload.symbol, interval=interval, period=period)
+        if key not in snapshot:
+            snapshot[key] = deepcopy(get_candles(payload.symbol, interval=interval, period=period))
+        return deepcopy(snapshot[key])
+
+    candles_response = load(payload.interval, payload.period)
+    confirmation_response = load("5m", payload.period)
+    trend_response = load("15m", payload.period)
+    hourly_response = load("1h", "5d")
+    if payload.auto_trade:
+        now = datetime.now(timezone.utc)
+        for response, interval in ((candles_response, payload.interval), (confirmation_response, "5m"), (trend_response, "15m"), (hourly_response, "1h")):
+            response["candles"] = [bar for bar in response.get("candles", []) if (stamp := normalize_timestamp(bar.get("timestamp"))) is not None and stamp + timedelta(seconds=_interval_seconds(interval)) <= now]
     candles = _prepare_strategy_candles(candles_response)
     confirmation_candles = _prepare_strategy_candles(confirmation_response)
     trend_candles = _prepare_strategy_candles(trend_response)
@@ -200,6 +215,8 @@ def run_live_analysis(payload: LiveAnalysisPayload) -> dict[str, Any]:
         market_status = str(getattr(candle_validation, "market_status", "UNKNOWN"))
         if halt.get("active"):
             auto_trade_blocked_reason = f"KILL_SWITCH_ACTIVE: {halt.get('reason') or 'Trading halted'}"
+        elif not stored_market_data_readiness(candles[-1].get("timestamp") if candles else None, interval_seconds=_interval_seconds(payload.interval))["execution_fresh"]:
+            auto_trade_blocked_reason = "MARKET_DATA_NOT_EXECUTABLE: COMPLETED_CANDLE_REQUIRED"
         elif not bool(getattr(candle_validation, "valid_for_execution", False)):
             auto_trade_blocked_reason = f"MARKET_DATA_NOT_EXECUTABLE: {market_status}"
         elif market_status.upper() != "LIVE MARKET":
