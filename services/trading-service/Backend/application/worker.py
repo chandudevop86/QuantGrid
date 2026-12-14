@@ -417,6 +417,7 @@ def _run_auto_paper_job(
     results: dict[str, Any] = {}
 
 
+    snapshot: dict = {}
     for strategy_name in strategies:
 
         record_worker_progress("auto_paper_strategy")
@@ -470,7 +471,7 @@ def _run_auto_paper_job(
 
             results[strategy_name] = (
                 run_live_analysis(
-                    live_payload
+                    live_payload, snapshot=snapshot
                 )
             )
 
@@ -1163,6 +1164,8 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
         analyses = results[symbol].get("strategies", {"single": results[symbol]})
         if any("error" in analysis for analysis in analyses.values()):
             results[symbol]["status"] = "analysis_error"
+        elif any(str(analysis.get("auto_trade_blocked_reason") or "").startswith(("MARKET_DATA_NOT_EXECUTABLE", "MARKET_NOT_LIVE_FOR_EXECUTION")) for analysis in analyses.values()):
+            results[symbol]["status"] = "stale_candle"
         elif not analyses or any(
             type(analysis.get("candles_analyzed")) is not int
             or analysis["candles_analyzed"] < 30
