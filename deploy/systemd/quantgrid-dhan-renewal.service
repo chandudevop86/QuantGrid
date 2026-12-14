@@ -1,0 +1,20 @@
+[Unit]
+Description=QuantGrid opt-in Dhan renewal
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/quantgrid/dhan-renewal.env
+
+[Service]
+Type=oneshot
+User=quantgrid
+Group=quantgrid
+WorkingDirectory=/opt/quantgrid/services/trading-service
+EnvironmentFile=/etc/quantgrid/dhan-renewal.env
+ExecStart=/opt/quantgrid/venv/bin/python -m Backend.infrastructure.broker.dhan_renewal
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/quantgrid/credentials
+UMask=0077
+TimeoutStartSec=60
