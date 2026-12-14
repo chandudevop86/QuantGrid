@@ -164,6 +164,7 @@ def run_live_analysis(payload: LiveAnalysisPayload, *, snapshot: dict | None = N
     confirmation_candles = _prepare_strategy_candles(confirmation_response)
     trend_candles = _prepare_strategy_candles(trend_response)
     hourly_candles = _prepare_strategy_candles(hourly_response)
+    execution_timestamp = candles[-1].get("timestamp") if candles else None
     service = TradingService()
     candle_validation = validate_live_candle(
         candles,
@@ -224,7 +225,7 @@ def run_live_analysis(payload: LiveAnalysisPayload, *, snapshot: dict | None = N
             auto_trade_blocked_reason = f"MARKET_DATA_NOT_EXECUTABLE: {market_status}"
         elif market_status.upper() != "LIVE MARKET":
             auto_trade_blocked_reason = f"MARKET_NOT_LIVE_FOR_EXECUTION: {market_status}"
-        elif not stored_market_data_readiness(candles[-1].get("timestamp") if candles else None, interval_seconds=_interval_seconds(payload.interval))["execution_fresh"]:
+        elif not stored_market_data_readiness(execution_timestamp, interval_seconds=_interval_seconds(payload.interval))["execution_fresh"]:
             auto_trade_blocked_reason = "MARKET_DATA_NOT_EXECUTABLE: COMPLETED_CANDLE_REQUIRED"
 
     # An explicit PAPER-ONLY option pilot must never treat underlying NIFTY
@@ -248,15 +249,17 @@ def run_live_analysis(payload: LiveAnalysisPayload, *, snapshot: dict | None = N
                 signal, capital=payload.capital, risk_pct=payload.risk_pct,
                 rr_ratio=payload.rr_ratio,
                 candle_ready=lambda: stored_market_data_readiness(
-                    candles[-1].get("timestamp") if candles else None,
+                    execution_timestamp,
                     interval_seconds=_interval_seconds(payload.interval),
                 )["execution_fresh"],
             ) for signal in signals]
         else:
             auto_trades = _generate_paper_trades(signals, candle_ready=lambda: stored_market_data_readiness(
-                candles[-1].get("timestamp") if candles else None,
+                execution_timestamp,
                 interval_seconds=_interval_seconds(payload.interval),
             )["execution_fresh"])
+    if any(str(trade.get("reason") or "").startswith("MARKET_DATA_NOT_EXECUTABLE") for trade in auto_trades):
+        auto_trade_blocked_reason = "MARKET_DATA_NOT_EXECUTABLE: COMPLETED_CANDLE_REQUIRED"
     if option_paper_pilot and auto_trade_blocked_reason is None:
         auto_trade_blocked_reason = "NIFTY_OPTION_CANDIDATE_ONLY_NO_EXECUTION"
     logger.info(
