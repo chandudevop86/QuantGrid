@@ -34,4 +34,15 @@ def dhan_market_feed_class() -> Any:
         raise DhanSdkUnavailable("broker not configured")
     if _jwt_expired(credentials["access_token"]):
         raise DhanSdkUnavailable("broker token expired")
-    return DhanContext(credentials["client_id"], credentials["access_token"]), MarketFeed
+    class CredentialGuardedMarketFeed(MarketFeed):
+        async def connect(self):
+            current = dhan_credentials()
+            if not current["client_id"] or not current["access_token"]:
+                raise DhanSdkUnavailable("broker not configured")
+            if _jwt_expired(current["access_token"]):
+                raise DhanSdkUnavailable("broker token expired")
+            if (self.client_id, self.access_token) != (current["client_id"], current["access_token"]):
+                raise DhanSdkUnavailable("broker credentials changed; recreate market feed")
+            return await super().connect()
+
+    return DhanContext(credentials["client_id"], credentials["access_token"]), CredentialGuardedMarketFeed
