@@ -116,7 +116,7 @@ def publish_ingestion_outcome(symbol: str, interval: str, healthy: bool) -> bool
     from Backend.application.redis_service import redis_service
     return redis_service.set_json(
         f"quantgrid:ingestion:outcome:{symbol.upper()}:{interval}",
-        {"healthy": healthy}, ttl_seconds=86400,
+        {"healthy": healthy}, ttl_seconds=120 if healthy else 86400,
     )
 
 
