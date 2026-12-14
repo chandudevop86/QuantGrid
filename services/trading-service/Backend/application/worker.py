@@ -81,7 +81,7 @@ from Backend.application.candle_validation import get_market_session, normalize_
 from Backend.application.market_data_store import (
     store_candles, latest_candles
 )
-from Backend.application.market_data_readiness import stored_market_data_readiness
+from Backend.application.market_data_readiness import stored_market_data_readiness, publish_ingestion_outcome
 
 from Backend.application.notification_retry import NotificationRetryWorker
 from Backend.application.worker_progress import record_worker_progress
@@ -310,6 +310,7 @@ def _run_candle_ingestion():
                 limit=_candle_history_limit(),
             )
         except MarketDataProviderError as exc:
+            publish_ingestion_outcome(symbol, interval, False)
             logger.warning(
                 "candle_ingestion_provider_error symbol=%s interval=%s error=%s",
                 symbol,
@@ -320,6 +321,7 @@ def _run_candle_ingestion():
 
 
         if response.get("provider_error"):
+            publish_ingestion_outcome(symbol, interval, False)
             logger.warning("candle_ingestion_provider_fallback symbol=%s interval=%s", symbol, interval)
             continue
 
@@ -330,6 +332,7 @@ def _run_candle_ingestion():
 
 
         if not candles:
+            publish_ingestion_outcome(symbol, interval, False)
 
             logger.warning(
                 "candle_ingestion_empty symbol=%s source=%s",
@@ -352,6 +355,7 @@ def _run_candle_ingestion():
         )
 
 
+        publish_ingestion_outcome(symbol, interval, persisted > 0)
         logger.info(
             "candle_ingestion_completed symbol=%s interval=%s received=%s persisted_upserts=%s rejected=%s source=%s",
             symbol,
