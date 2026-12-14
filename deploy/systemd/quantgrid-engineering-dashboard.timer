@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh QuantGrid engineering evidence hourly
+
+[Timer]
+OnCalendar=*-*-* *:50:00
+Persistent=true
+Unit=quantgrid-engineering-dashboard.service
+
+[Install]
+WantedBy=timers.target
