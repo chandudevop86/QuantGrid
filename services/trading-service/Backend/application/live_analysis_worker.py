@@ -242,6 +242,10 @@ def run_live_analysis(payload: LiveAnalysisPayload, *, snapshot: dict | None = N
             auto_trades = [execute_option_paper(
                 signal, capital=payload.capital, risk_pct=payload.risk_pct,
                 rr_ratio=payload.rr_ratio,
+                candle_ready=lambda: stored_market_data_readiness(
+                    candles[-1].get("timestamp") if candles else None,
+                    interval_seconds=_interval_seconds(payload.interval),
+                )["execution_fresh"],
             ) for signal in signals]
         else:
             auto_trades = _generate_paper_trades(signals)
