@@ -140,7 +140,7 @@ class MarketDataService:
             if mode != "live":
                 stale = self._cache_get(key, allow_expired=True)
                 if stale and len(stale.get("candles", [])) >= minimum and _candles_fresh(stale.get("candles", []), interval):
-                    return {**stale, "cache_status": "fresh"}
+                    return {**stale, "cache_status": "provider_error_fallback", "provider_error": True}
             raise
         if not candles:
             raise MarketDataProviderError("Market data provider returned no candles.")
