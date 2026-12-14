@@ -93,7 +93,9 @@ def stored_market_data_readiness(
     expected_close = _latest_completed_session_close(current, settings)
     # A 1-minute feed commonly stamps the final bar at 15:29 for the 15:30 close.
     tolerance = max(int(interval_seconds), settings.delayed_feed_tolerance_seconds)
-    session_current = expected_close - timedelta(seconds=tolerance) <= latest <= expected_close and latest <= current
+    # NSE candles are identified by their opening timestamp; the exact 15:30
+    # session-close marker is not a completed trading candle.
+    session_current = expected_close - timedelta(seconds=tolerance) <= latest < expected_close and latest <= current
     closing_pending = (
         not session_current and session.is_trading_day
         and expected_close.date() == current.date()
