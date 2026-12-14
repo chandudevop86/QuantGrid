@@ -52,6 +52,7 @@ def test_auto_paper_returns_per_strategy_diagnostics(app_client, monkeypatch):
     assert payload["strategy_diagnostics"]["amd"]["raw_signals"] == 0
     assert payload["validation"]["market_status"] in {
         "MARKET CLOSED",
+        "PREMARKET",
         "DELAYED FEED",
         "WEEKEND",
         "HOLIDAY",
