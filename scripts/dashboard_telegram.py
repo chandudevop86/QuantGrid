@@ -15,7 +15,7 @@ EVENTS = {"fix_committed", "ci_failed", "ci_recovered", "agent_upgraded", "p0_de
 
 
 def _event_message(event):
-    if not isinstance(event, dict) or event.get("kind") not in EVENTS:
+    if not isinstance(event, dict) or not isinstance(event.get("kind"), str) or event.get("kind") not in EVENTS:
         raise ValueError("invalid event")
     pr = event.get("pr")
     sha = event.get("sha")
