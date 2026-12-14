@@ -342,3 +342,22 @@ def test_generic_paper_persistence_rechecks_candle_readiness(monkeypatch):
     result = analysis._generate_paper_trades([signal], candle_ready=lambda: False)
     assert result[0]["status"] == "no_trade"
     assert result[0]["reason"] == "MARKET_DATA_NOT_EXECUTABLE: COMPLETED_CANDLE_REQUIRED"
+
+
+def test_provider_fallback_health_is_degraded_even_with_fresh_ltp(monkeypatch):
+    from Backend.application.market_data_service import MarketDataService
+    from types import SimpleNamespace
+
+    provider = SimpleNamespace(provider_name="dhan", live_suitable=True,
+                               paper_suitable=True, health_check=lambda: {"status": "available"})
+    service = MarketDataService(provider=provider)
+    monkeypatch.setattr(service, "get_ltp", lambda *a, **k: {"cache_status": "fresh"})
+    monkeypatch.setattr(service, "get_candles", lambda *a, **k: {
+        "cache_status": "provider_error_fallback", "provider_error": True, "fresh": True})
+    result = service.health()
+    assert result["degraded"] is True
+    assert result["fresh"] is False
+    assert result["execution_eligible"] is False
+    assert result["status_reason"] == "provider_error"
+    assert result["feed_status"] == "FEED DOWN"
+    assert result["cache_status"] == "provider_error_fallback"
