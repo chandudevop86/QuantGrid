@@ -145,3 +145,19 @@ class V4PublisherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 publish(dict(event, extra="untrusted"), state)
             self.assertEqual((state / "engineering-events.json").stat().st_mode & 0o777, 0o600)
+
+
+    def test_invalid_history_preserved(self):
+        from publish_v4_event import publish
+        event = {"kind": "fix_committed", "pr": 237, "sha": "a" * 40,
+                 "run_id": "11111111-2222-3333-4444-555555555555"}
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            path = state / "engineering-events.json"
+            for raw in (b'{}', b' ' * 65537):
+                path.write_bytes(raw)
+                with self.assertRaises(ValueError):
+                    publish(event, state)
+                self.assertEqual(path.read_bytes(), raw)
+            with self.assertRaises(ValueError):
+                publish(dict(event, kind=[]), state)
