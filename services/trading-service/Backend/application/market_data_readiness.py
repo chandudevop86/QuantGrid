@@ -76,7 +76,7 @@ def stored_market_data_readiness(
         tolerance = max(int(interval_seconds), settings.delayed_feed_tolerance_seconds)
         opening_window = max(1, int(interval_seconds)) + settings.delayed_feed_tolerance_seconds
         if (not fresh and 0 <= (current - opening).total_seconds() < opening_window
-                and expected_close - timedelta(seconds=tolerance) <= latest <= expected_close):
+                and expected_close - timedelta(seconds=tolerance) <= latest < expected_close):
             return base | {
                 "healthy": True,
                 "execution_fresh": False,
