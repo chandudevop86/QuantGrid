@@ -242,3 +242,32 @@ def test_periodic_scan_blocks_uncompleted_snapshot(monkeypatch):
     monkeypatch.setattr(worker, "stored_market_data_readiness", lambda stamp: {"execution_fresh": False})
     monkeypatch.setattr(worker, "_run_auto_paper_job", lambda payload: pytest.fail("unsafe scan"))
     assert worker._run_periodic_auto_paper()["status"] == "partial_failure"
+
+
+def test_strategy_batch_reuses_snapshot_and_isolates_mutations(monkeypatch):
+    from Backend.application import live_analysis_worker as analysis
+
+    calls = []
+    seen = []
+    def fetch(symbol, interval="1m", period="1d"):
+        calls.append((symbol, interval, period))
+        return {"candles": [{"timestamp": "2026-12-11T09:15:00+05:30", "close": 100}], "source": "dhan"}
+
+    def strategy(self, **kwargs):
+        seen.append(kwargs["data"][0]["close"])
+        kwargs["data"][0]["close"] = 999
+        return []
+
+    monkeypatch.setattr(analysis, "get_candles", fetch)
+    monkeypatch.setattr(analysis.TradingService, "run_strategy", strategy)
+    monkeypatch.setattr(analysis, "split_signals", lambda *a, **k: ([], [], []))
+    monkeypatch.setattr(analysis, "validate_signals", lambda *a, **k: ([], "dhan"))
+    monkeypatch.setattr(analysis, "analyze_market_structure", lambda *a, **k: {})
+    monkeypatch.setattr(analysis, "kill_switch_status", lambda: {"active": True})
+    monkeypatch.setenv("QUANTGRID_AUTO_OPTION_PAPER_CANDIDATES", "false")
+    result = worker._run_auto_paper_job({"symbol": "NIFTY", "strategies": ["breakout", "crt_tbs"]})
+    assert all("error" not in item for item in result["strategies"].values())
+    assert len(calls) == 4
+    assert seen == [100, 100]
+    worker._run_auto_paper_job({"symbol": "NIFTY", "strategies": ["breakout", "crt_tbs"]})
+    assert len(calls) == 8
