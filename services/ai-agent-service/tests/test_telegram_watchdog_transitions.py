@@ -128,3 +128,20 @@ class EngineeringDashboardTests(unittest.TestCase):
         data["observed_at"] = now.isoformat()
         data["rows"] = [{"pr": 237, "passed": 4, "failed": 2}]
         self.assertIn("4/6 passed, 2 failed", engineering_summary(data, now))
+
+
+class V4PublisherTests(unittest.TestCase):
+    def test_publish_deduplicates_and_rejects_unstructured_payload(self):
+        from publish_v4_event import publish
+        from dashboard_telegram import read_engineering_events, _event_message
+        event = {"kind": "fix_committed", "pr": 237, "sha": "a" * 40,
+                 "run_id": "11111111-2222-3333-4444-555555555555"}
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            self.assertTrue(publish(event, state))
+            self.assertFalse(publish(event, state))
+            self.assertEqual(read_engineering_events(state), [event])
+            self.assertIn("publisher-reported", _event_message(event))
+            with self.assertRaises(ValueError):
+                publish(dict(event, extra="untrusted"), state)
+            self.assertEqual((state / "engineering-events.json").stat().st_mode & 0o777, 0o600)
