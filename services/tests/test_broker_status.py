@@ -735,3 +735,55 @@ def test_dhan_renewal_recovers_replacement_without_second_request(tmp_path, monk
     assert not recovery.exists()
     assert not fence.exists()
 
+
+
+def test_shared_dhan_credentials_running_process_adopts_rotation(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / "shared.env"
+    monkeypatch.setenv("QUANTGRID_DHAN_SHARED_ENV_FILE", str(path))
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "stale-process-token")
+
+    def rotate(client, token):
+        broker_api._write_env_values(path, {
+            "QUANTGRID_BROKER_CLIENT_ID": client,
+            "QUANTGRID_BROKER_ACCESS_TOKEN": token,
+        })
+
+    rotate("123", "first-token")
+    code = """
+import sys
+from Backend.infrastructure.broker.dhan_status import dhan_credentials
+assert dhan_credentials() == {"client_id": "123", "access_token": "first-token"}
+print("ready", flush=True)
+assert sys.stdin.readline().strip() == "rotate"
+assert dhan_credentials() == {"client_id": "456", "access_token": "second-token"}
+print("rotated", flush=True)
+assert sys.stdin.readline().strip() == "remove"
+assert dhan_credentials() == {"client_id": None, "access_token": None}
+"""
+    import select
+    with subprocess.Popen(
+        [sys.executable, "-u", "-c", code], env=os.environ.copy(),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True,
+    ) as child:
+        try:
+            assert select.select([child.stdout], [], [], 15)[0]
+            assert child.stdout.readline().strip() == "ready"
+            rotate("456", "second-token")
+            child.stdin.write("rotate\n")
+            child.stdin.flush()
+            assert select.select([child.stdout], [], [], 15)[0]
+            assert child.stdout.readline().strip() == "rotated"
+            path.unlink()
+            child.stdin.write("remove\n")
+            child.stdin.flush()
+            assert child.wait(timeout=15) == 0
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
