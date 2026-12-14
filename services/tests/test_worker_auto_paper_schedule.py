@@ -247,6 +247,9 @@ def test_periodic_scan_blocks_uncompleted_snapshot(monkeypatch):
 def test_strategy_batch_reuses_snapshot_and_isolates_mutations(monkeypatch):
     from Backend.application import live_analysis_worker as analysis
 
+    # Bind the actual analysis function to this worker instance after suite reloads.
+    monkeypatch.setattr(worker, "run_live_analysis", analysis.run_live_analysis)
+
     calls = []
     seen = []
     def fetch(symbol, interval="1m", period="1d"):
