@@ -69,7 +69,7 @@ def events_for(snapshot, previous):
     return events
 
 
-def publish(state_dir=STATE, fetch=github_json):
+def publish(state_dir=STATE / 'engineering', fetch=github_json):
     # Run as a trusted local producer, separate from watchdog latency.
     import fcntl
     with (state_dir / "engineering-producer.lock").open("a") as lock:
