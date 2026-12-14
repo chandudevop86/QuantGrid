@@ -498,9 +498,9 @@ def test_dhan_login_publication_lock(tmp_path, monkeypatch):
             assert persisted.wait(10)
             second = pool.submit(login, "second")
             assert validated.wait(10)
-            acquired = dhan_status.DHAN_CREDENTIAL_LOCK.acquire(blocking=False)
+            acquired = broker_api.DHAN_CREDENTIAL_LOCK.acquire(blocking=False)
             if acquired:
-                dhan_status.DHAN_CREDENTIAL_LOCK.release()
+                broker_api.DHAN_CREDENTIAL_LOCK.release()
             assert not acquired
         finally:
             release.set()
