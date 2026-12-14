@@ -625,3 +625,37 @@ def test_shared_dhan_credentials_follow_atomic_rotation(tmp_path, monkeypatch):
     assert dhan_status.dhan_credentials() == {"client_id": None, "access_token": None}
     path.unlink()
     assert dhan_status.dhan_credentials() == {"client_id": None, "access_token": None}
+
+
+def test_dhan_renewal_success_and_uncertain_outcome(tmp_path, monkeypatch):
+    import base64
+    import json
+    from Backend.infrastructure.broker.dhan_renewal import renew_once
+    from Backend.infrastructure.broker.dhan_status import _read_shared_credentials
+    from Backend.presentation.api.broker_api import _write_env_values
+    monkeypatch.setenv("QUANTGRID_DHAN_RENEWAL_ENABLED", "true")
+    monkeypatch.setenv("QUANTGRID_DHAN_TOKEN_ORIGIN", "dhan_web")
+    def token(exp):
+        return "header." + base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=") + ".signature"
+    path = tmp_path / "shared.env"
+    old, new = token(2000), token(90000)
+    def reset():
+        _write_env_values(path, {"QUANTGRID_BROKER_CLIENT_ID": "123", "QUANTGRID_BROKER_ACCESS_TOKEN": old})
+    reset()
+    calls = []
+    def request(credentials):
+        calls.append(credentials["client_id"])
+        return {"accessToken": new}
+    def valid(candidate):
+        return {"connected": True, "authenticated": True}
+    assert renew_once(path, request=request, validate=valid, clock=lambda: 1000) == "renewed"
+    assert _read_shared_credentials(str(path))["access_token"] == new
+    assert renew_once(path, request=request, validate=valid, clock=lambda: 1000) == "not_due"
+    reset()
+    def uncertain(credentials):
+        calls.append(credentials["client_id"])
+        raise TimeoutError()
+    assert renew_once(path, request=uncertain, validate=valid, clock=lambda: 1000) == "reconciliation_required"
+    assert renew_once(path, request=request, validate=valid, clock=lambda: 1000) == "reconciliation_required"
+    assert len(calls) == 2
+    assert _read_shared_credentials(str(path))["access_token"] == old
