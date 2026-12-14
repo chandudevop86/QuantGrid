@@ -60,7 +60,7 @@ def _serialize_order(order: Order) -> dict[str, Any]:
     return serialized
 
 
-def _generate_paper_trades(signals: list[StrategySignal]) -> list[dict[str, Any]]:
+def _generate_paper_trades(signals: list[StrategySignal], *, candle_ready=None) -> list[dict[str, Any]]:
     execution_engine = ExecutionEngine()
     trades: list[dict[str, Any]] = []
     for signal in signals:
@@ -81,6 +81,9 @@ def _generate_paper_trades(signals: list[StrategySignal]) -> list[dict[str, Any]
             constraints,
             requested_quantity(signal),
         )
+        if candle_ready is not None and not candle_ready():
+            trades.append({"status": "no_trade", "source": "auto_signal", "reason": "MARKET_DATA_NOT_EXECUTABLE: COMPLETED_CANDLE_REQUIRED"})
+            continue
         saved = create_paper_trade(
             {
                 "strategy": signal.strategy_name,
@@ -250,7 +253,10 @@ def run_live_analysis(payload: LiveAnalysisPayload, *, snapshot: dict | None = N
                 )["execution_fresh"],
             ) for signal in signals]
         else:
-            auto_trades = _generate_paper_trades(signals)
+            auto_trades = _generate_paper_trades(signals, candle_ready=lambda: stored_market_data_readiness(
+                candles[-1].get("timestamp") if candles else None,
+                interval_seconds=_interval_seconds(payload.interval),
+            )["execution_fresh"])
     if option_paper_pilot and auto_trade_blocked_reason is None:
         auto_trade_blocked_reason = "NIFTY_OPTION_CANDIDATE_ONLY_NO_EXECUTION"
     logger.info(
