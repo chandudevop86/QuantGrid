@@ -275,3 +275,25 @@ def test_watchdog_connection_refusal_is_not_timeout(monkeypatch):
     monkeypatch.setattr(module.urllib.request, "urlopen", fail)
     assert module.api_status()["reason"] == "connection_failed"
     assert module.broker_status()["reason"] == "broker_check_failed"
+
+
+def test_opening_pending_does_not_mask_dhan_outage(monkeypatch):
+    module = _load()
+
+    def probe(request, **kwargs):
+        if request.full_url.endswith("/broker-readiness"):
+            payload = {"ready": False, "reason": "api_unavailable"}
+        else:
+            payload = {"status": "ok", "services": {"market_data": {
+                "healthy": True, "session": {"reason": "opening_bar_pending", "execution_fresh": False},
+            }}}
+        response = io.BytesIO(json.dumps(payload).encode())
+        response.status = 200
+        return response
+
+    monkeypatch.setattr(module.urllib.request, "urlopen", probe)
+    assert module.api_status()["ok"] is True
+    broker = module.broker_status()
+    assert broker["ok"] is False
+    assert broker["reason"] == "api_unavailable"
+    assert not all(check["ok"] for check in (module.api_status(), broker))
