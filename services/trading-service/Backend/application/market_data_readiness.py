@@ -110,3 +110,19 @@ def stored_market_data_readiness(
         "completed_session_tolerance_seconds": tolerance,
         "reason": "completed_session_current" if session_current else "closing_bar_pending" if closing_pending else "completed_session_stale",
     }
+
+
+def publish_ingestion_outcome(symbol: str, interval: str, healthy: bool) -> bool:
+    from Backend.application.redis_service import redis_service
+    return redis_service.set_json(
+        f"quantgrid:ingestion:outcome:{symbol.upper()}:{interval}",
+        {"healthy": healthy}, ttl_seconds=86400,
+    )
+
+
+def apply_ingestion_outcome(readiness: dict, symbol: str, interval: str) -> dict:
+    from Backend.application.redis_service import redis_service
+    outcome = redis_service.get_json(f"quantgrid:ingestion:outcome:{symbol.upper()}:{interval}")
+    if isinstance(outcome, dict) and outcome.get("healthy") is False:
+        return readiness | {"healthy": False, "execution_fresh": False, "reason": "provider_ingestion_failed"}
+    return readiness
