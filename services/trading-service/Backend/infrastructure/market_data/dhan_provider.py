@@ -8,6 +8,7 @@ from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
 from Backend.config import Provider
+from Backend.core.credential_lock import DHAN_CREDENTIAL_LOCK
 from Backend.domain.market_data.provider import MarketDataProviderError
 from Backend.infrastructure.market_data.base import EnvConfiguredProvider
 from Backend.infrastructure.market_data.dhan_sdk import dhan_market_feed_class, dhan_sdk_client
@@ -42,6 +43,11 @@ class DhanProvider(EnvConfiguredProvider):
     provider_name = "dhan"
     provider = Provider.DHAN
     required_env = ("QUANTGRID_BROKER_CLIENT_ID", "QUANTGRID_BROKER_ACCESS_TOKEN")
+
+    def health_check(self) -> dict[str, Any]:
+        with DHAN_CREDENTIAL_LOCK:
+            return super().health_check()
+
     def normalize_symbol(self, symbol: str) -> str:
         return symbol.upper()
 
