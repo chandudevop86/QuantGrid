@@ -173,6 +173,18 @@ def test_shared_ingestion_outage_overrides_opening_grace_and_recovers(monkeypatc
     assert publish_ingestion_outcome("NIFTY", "1m", False)
     assert apply_ingestion_outcome(opening, "NIFTY", "1m") == {
         "healthy": False, "execution_fresh": False, "reason": "provider_ingestion_failed"}
-    assert apply_ingestion_outcome(opening, "BANKNIFTY", "1m") == opening
+    assert apply_ingestion_outcome(opening, "BANKNIFTY", "1m")["reason"] == "provider_ingestion_unverified"
     assert publish_ingestion_outcome("NIFTY", "1m", True)
     assert apply_ingestion_outcome(opening, "NIFTY", "1m") == opening
+
+
+def test_missing_ingestion_state_blocks_live_readiness(monkeypatch):
+    from Backend.application.market_data_readiness import apply_ingestion_outcome
+    from Backend.application.redis_service import redis_service
+    live = {"healthy": True, "execution_fresh": True, "market_live": True}
+    for outcome in (None, {}, {"healthy": "true"}, {"healthy": 1}):
+        monkeypatch.setattr(redis_service, "get_json", lambda key: outcome)
+        result = apply_ingestion_outcome(live, "NIFTY", "1m")
+        assert result["healthy"] is False
+        assert result["execution_fresh"] is False
+        assert result["reason"] == "provider_ingestion_unverified"
