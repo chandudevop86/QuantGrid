@@ -85,13 +85,13 @@ def test_exact_close_disables_execution_and_requires_final_candle():
     close = datetime(2026, 12, 9, 15, 30, tzinfo=IST)
     final = close - timedelta(minutes=1)
     before = stored_market_data_readiness(final, now=close - timedelta(seconds=1), settings=settings)
-    assert before["execution_fresh"] is True
-    for offset in (0, 1, 70):
+    assert before["execution_fresh"] is False
+    for offset in (0, 1, 70, 120):
         now = close + timedelta(seconds=offset)
         missing = stored_market_data_readiness(final - timedelta(minutes=1), now=now, settings=settings)
-        assert missing["healthy"] is False
+        assert missing["healthy"] is (offset < 120)
         assert missing["execution_fresh"] is False
-        assert missing["reason"] == "completed_session_stale"
+        assert missing["reason"] == ("closing_bar_pending" if offset < 120 else "completed_session_stale")
         current = stored_market_data_readiness(final, now=now, settings=settings)
         assert current["healthy"] is True
         assert current["execution_fresh"] is False
@@ -139,3 +139,19 @@ def test_opening_window_does_not_mask_missing_old_or_future_data():
     result = stored_market_data_readiness(opening, now=opening + timedelta(minutes=1), settings=settings)
     assert result["healthy"] is True
     assert result["execution_fresh"] is True
+
+
+def test_dec14_boundary_replay_rejects_unfinished_and_old_candles():
+    settings = CandleValidationSettings(holidays=set(), delayed_feed_tolerance_seconds=60)
+    opening = datetime(2026, 12, 14, 9, 15, tzinfo=IST)
+    previous = datetime(2026, 12, 11, 15, 29, tzinfo=IST)
+    for seconds in (25, 90):
+        result = stored_market_data_readiness(previous, now=opening + timedelta(seconds=seconds), settings=settings)
+        assert result["healthy"] and not result["execution_fresh"]
+    assert not stored_market_data_readiness(opening, now=opening + timedelta(seconds=25), settings=settings)["execution_fresh"]
+    close = datetime(2026, 12, 14, 15, 30, tzinfo=IST)
+    for latest in (None, previous, close - timedelta(minutes=3), close + timedelta(seconds=1)):
+        result = stored_market_data_readiness(latest, now=close, settings=settings)
+        assert not result["healthy"] and not result["execution_fresh"]
+    result = stored_market_data_readiness(close - timedelta(minutes=1), now=close + timedelta(seconds=53), settings=settings)
+    assert result["healthy"] and not result["execution_fresh"]
