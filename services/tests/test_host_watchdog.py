@@ -297,3 +297,31 @@ def test_opening_pending_does_not_mask_dhan_outage(monkeypatch):
     assert broker["ok"] is False
     assert broker["reason"] == "api_unavailable"
     assert not all(check["ok"] for check in (module.api_status(), broker))
+
+
+def test_shared_ingestion_outage_reaches_watchdog_and_recovers(monkeypatch):
+    from Backend.application.market_data_readiness import apply_ingestion_outcome, publish_ingestion_outcome
+    from Backend.application.redis_service import redis_service
+    module = _load()
+    shared = {}
+    def write(key, payload, *, ttl_seconds):
+        shared[key] = payload
+        return True
+    monkeypatch.setattr(redis_service, "set_json", write)
+    monkeypatch.setattr(redis_service, "get_json", shared.get)
+    def probe(*args, **kwargs):
+        readiness = apply_ingestion_outcome(
+            {"healthy": True, "execution_fresh": False, "reason": "opening_bar_pending"},
+            "NIFTY", "1m")
+        response = io.BytesIO(json.dumps({
+            "status": "ok" if readiness["healthy"] else "degraded",
+            "services": {"market_data": readiness},
+        }).encode())
+        response.status = 200
+        return response
+    monkeypatch.setattr(module.urllib.request, "urlopen", probe)
+    assert publish_ingestion_outcome("NIFTY", "1m", False)
+    assert module.api_status() == {
+        "name": "backend_api", "ok": False, "reason": "unhealthy_services:market_data"}
+    assert publish_ingestion_outcome("NIFTY", "1m", True)
+    assert module.api_status()["ok"] is True
