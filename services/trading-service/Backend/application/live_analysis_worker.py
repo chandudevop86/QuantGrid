@@ -144,7 +144,7 @@ def run_live_analysis(payload: LiveAnalysisPayload, *, snapshot: dict | None = N
     def load(interval: str, period: str) -> dict:
         key = (payload.symbol.upper(), interval, period)
         if snapshot is None:
-            return get_candles(payload.symbol, interval=interval, period=period)
+            return deepcopy(get_candles(payload.symbol, interval=interval, period=period))
         if key not in snapshot:
             snapshot[key] = deepcopy(get_candles(payload.symbol, interval=interval, period=period))
         return deepcopy(snapshot[key])
