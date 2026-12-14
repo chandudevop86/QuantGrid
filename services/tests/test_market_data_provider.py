@@ -1254,6 +1254,26 @@ assert not service.release_lock(lock, "not-owner")
         assert service.release_lock(lock, replacement)
         assert service.acquire_lock(lock, ttl_seconds=20)
 
+        # Independent worker and reader processes share ingestion outcomes.
+        ingestion_code = """
+import sys
+from Backend.application.market_data_readiness import publish_ingestion_outcome, apply_ingestion_outcome
+role = sys.argv[1]
+live = {"healthy": True, "execution_fresh": True, "market_live": True}
+if role in ("failure", "recovery"):
+    assert publish_ingestion_outcome("NIFTY", "1m", role == "recovery")
+else:
+    result = apply_ingestion_outcome(live, "NIFTY", "1m")
+    assert result["healthy"] is (role == "healthy")
+    assert result["execution_fresh"] is (role == "healthy")
+"""
+        ingestion_env = os.environ.copy()
+        ingestion_root = Path(__file__).resolve().parents[1] / "trading-service"
+        ingestion_env["PYTHONPATH"] = os.pathsep.join([str(ingestion_root), ingestion_env.get("PYTHONPATH", "")])
+        for role in ("blocked", "failure", "blocked", "recovery", "healthy"):
+            subprocess.run([sys.executable, "-c", ingestion_code, role],
+                           cwd=ingestion_root, env=ingestion_env, check=True, timeout=20)
+
         # Independent interpreters exercise the real market API retrieval path.
         broker_code = """
 import sys
