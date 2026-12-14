@@ -24,10 +24,11 @@ def test_storage_rejects_october_first_style_offset_seconds(monkeypatch):
     )
     aligned = _bar("2026-10-01T09:03:00+00:00")
     tick_snapshot = _bar("2026-10-01T09:03:15+00:00", 22326)
-    market_data_store.store_candles(
+    count = market_data_store.store_candles(
         symbol="NIFTY", market_symbol="^NSEI", interval="1m",
         source="yahoo", candles=[aligned, tick_snapshot],
     )
+    assert count == 1
     assert len(batches) == 1
     assert batches[0]["candles"] == [aligned]
     assert batches[0]["source"] == "yahoo"
@@ -45,6 +46,7 @@ def test_storage_drops_entire_offset_only_batch_without_writing(monkeypatch):
         symbol="NIFTY", market_symbol="^NSEI", interval="1m",
         source="demo", candles=[_bar("2026-10-01T09:03:15+00:00")],
     )
+    assert count == 0
     assert writes == []
 
 
