@@ -130,9 +130,10 @@ def _recover(path, fence, recovery, credentials, validate, clock, publish):
         publish(path, {"QUANTGRID_BROKER_ACCESS_TOKEN": replacement})
         directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:
-            recovery.unlink()
-            os.fsync(directory)
+            # Keep the recoverable replacement until the pending fence is cleared.
             fence.unlink(missing_ok=True)
+            os.fsync(directory)
+            recovery.unlink()
             os.fsync(directory)
         finally:
             os.close(directory)
