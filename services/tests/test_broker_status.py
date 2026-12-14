@@ -659,3 +659,59 @@ def test_dhan_renewal_success_and_uncertain_outcome(tmp_path, monkeypatch):
     assert renew_once(path, request=request, validate=valid, clock=lambda: 1000) == "reconciliation_required"
     assert len(calls) == 2
     assert _read_shared_credentials(str(path))["access_token"] == old
+
+
+def test_dhan_renewal_recovers_replacement_without_second_request(tmp_path, monkeypatch):
+    import base64
+    import json
+    import multiprocessing
+    import fcntl
+    from Backend.infrastructure.broker.dhan_renewal import renew_once
+    from Backend.infrastructure.broker.dhan_status import _read_shared_credentials
+    from Backend.presentation.api import broker_api
+    monkeypatch.setenv("QUANTGRID_DHAN_RENEWAL_ENABLED", "true")
+    monkeypatch.setenv("QUANTGRID_DHAN_TOKEN_ORIGIN", "dhan_web")
+    def token(exp):
+        return "header." + base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=") + ".signature"
+    path = tmp_path / "shared.env"
+    old, new = token(2000), token(90000)
+    broker_api._write_env_values(path, {"QUANTGRID_BROKER_CLIENT_ID": "123", "QUANTGRID_BROKER_ACCESS_TOKEN": old})
+    calls = []
+    def request(credentials):
+        calls.append(1)
+        return {"accessToken": new}
+    def valid(candidate):
+        return {"connected": True, "authenticated": True}
+    def run():
+        return renew_once(path, request=request, validate=valid, clock=lambda: 1000)
+    ctx = multiprocessing.get_context("fork")
+    ready, release = ctx.Event(), ctx.Event()
+    def hold():
+        with path.with_name(path.name + ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            ready.set()
+            release.wait(10)
+    process = ctx.Process(target=hold)
+    process.start()
+    try:
+        assert ready.wait(5)
+        assert run() == "busy"
+        assert calls == []
+    finally:
+        release.set()
+        process.join(5)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+    def fail(*args):
+        raise OSError("simulated publication failure")
+    with monkeypatch.context() as patch:
+        patch.setattr(broker_api, "_write_env_values_locked", fail)
+        assert run() == "reconciliation_required"
+    recovery = path.with_name(path.name + ".renewal-recovery")
+    assert recovery.stat().st_mode & 0o777 == 0o600
+    assert _read_shared_credentials(str(path))["access_token"] == old
+    assert run() == "renewed"
+    assert calls == [1]
+    assert _read_shared_credentials(str(path))["access_token"] == new
+    assert not recovery.exists()
