@@ -155,3 +155,24 @@ def test_dec14_boundary_replay_rejects_unfinished_and_old_candles():
         assert not result["healthy"] and not result["execution_fresh"]
     result = stored_market_data_readiness(close - timedelta(minutes=1), now=close + timedelta(seconds=53), settings=settings)
     assert result["healthy"] and not result["execution_fresh"]
+
+
+def test_shared_ingestion_outage_overrides_opening_grace_and_recovers(monkeypatch):
+    from Backend.application.market_data_readiness import (
+        apply_ingestion_outcome, publish_ingestion_outcome,
+    )
+    from Backend.application.redis_service import redis_service
+
+    shared = {}
+    def write(key, payload, *, ttl_seconds):
+        shared[key] = payload
+        return True
+    monkeypatch.setattr(redis_service, "set_json", write)
+    monkeypatch.setattr(redis_service, "get_json", shared.get)
+    opening = {"healthy": True, "execution_fresh": False, "reason": "opening_bar_pending"}
+    assert publish_ingestion_outcome("NIFTY", "1m", False)
+    assert apply_ingestion_outcome(opening, "NIFTY", "1m") == {
+        "healthy": False, "execution_fresh": False, "reason": "provider_ingestion_failed"}
+    assert apply_ingestion_outcome(opening, "BANKNIFTY", "1m") == opening
+    assert publish_ingestion_outcome("NIFTY", "1m", True)
+    assert apply_ingestion_outcome(opening, "NIFTY", "1m") == opening
