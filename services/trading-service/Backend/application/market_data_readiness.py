@@ -68,7 +68,7 @@ def stored_market_data_readiness(
     if session.market_live:
         max_age = settings.reject_after_seconds + settings.delayed_feed_tolerance_seconds
         opening = datetime.combine(current.date(), settings.market_open, NSE_TIMEZONE)
-        fresh = opening <= latest <= current and (current - latest).total_seconds() <= max_age
+        fresh = opening <= latest <= current - timedelta(seconds=max(1, int(interval_seconds))) and (current - latest).total_seconds() <= max_age
         # A completed opening bar cannot arrive before its interval elapses.
         # Keep execution blocked; only accept a current previous-session close
         # during the bounded first-bar delivery window.
@@ -94,11 +94,17 @@ def stored_market_data_readiness(
     # A 1-minute feed commonly stamps the final bar at 15:29 for the 15:30 close.
     tolerance = max(int(interval_seconds), settings.delayed_feed_tolerance_seconds)
     session_current = expected_close - timedelta(seconds=tolerance) <= latest <= expected_close and latest <= current
+    closing_pending = (
+        not session_current and session.is_trading_day
+        and expected_close.date() == current.date()
+        and 0 <= (current - expected_close).total_seconds() < max(1, int(interval_seconds)) + settings.delayed_feed_tolerance_seconds
+        and expected_close - timedelta(seconds=2 * max(1, int(interval_seconds))) <= latest < expected_close - timedelta(seconds=tolerance)
+    )
     return base | {
-        "healthy": session_current,
+        "healthy": session_current or closing_pending,
         "execution_fresh": False,
         "expected_completed_session_close": expected_close.astimezone(timezone.utc).isoformat(),
         "expected_completed_session_close_ist": expected_close.isoformat(),
         "completed_session_tolerance_seconds": tolerance,
-        "reason": "completed_session_current" if session_current else "completed_session_stale",
+        "reason": "completed_session_current" if session_current else "closing_bar_pending" if closing_pending else "completed_session_stale",
     }
