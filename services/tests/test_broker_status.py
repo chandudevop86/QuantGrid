@@ -511,3 +511,44 @@ def test_dhan_login_publication_lock(tmp_path, monkeypatch):
     }
     assert "QUANTGRID_BROKER_CLIENT_ID=second-client" in path.read_text()
     assert "QUANTGRID_BROKER_ACCESS_TOKEN=second-token" in path.read_text()
+
+
+def test_settings_access_waits_for_credential_publication(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from Backend.core import config
+    from Backend.core.credential_lock import DHAN_CREDENTIAL_LOCK
+
+    entered = Event()
+    release = Event()
+    attempted = Event()
+    read = Event()
+    sentinel = object()
+
+    def cached():
+        read.set()
+        return sentinel
+
+    monkeypatch.setattr(config, "_cached_settings", cached)
+
+    def writer():
+        with DHAN_CREDENTIAL_LOCK:
+            entered.set()
+            assert release.wait(10)
+
+    def reader():
+        attempted.set()
+        return config.get_settings()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writing = pool.submit(writer)
+        try:
+            assert entered.wait(10)
+            reading = pool.submit(reader)
+            assert attempted.wait(10)
+            assert not read.wait(0.1)
+        finally:
+            release.set()
+        writing.result(timeout=10)
+        assert reading.result(timeout=10) is sentinel
+    assert read.is_set()
