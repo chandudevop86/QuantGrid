@@ -79,8 +79,9 @@ from Backend.domain.market_data.provider import MarketDataProviderError
 from Backend.application.candle_validation import get_market_session, normalize_timestamp, validation_settings
 
 from Backend.application.market_data_store import (
-    store_candles
+    store_candles, latest_candles
 )
+from Backend.application.market_data_readiness import stored_market_data_readiness
 
 from Backend.application.notification_retry import NotificationRetryWorker
 from Backend.application.worker_progress import record_worker_progress
@@ -336,7 +337,7 @@ def _run_candle_ingestion():
 
 
 
-        store_candles(
+        persisted = store_candles(
             symbol=symbol,
             market_symbol=response.get(
                 "market_symbol"
@@ -348,10 +349,12 @@ def _run_candle_ingestion():
 
 
         logger.info(
-            "candle_ingestion_completed symbol=%s interval=%s candles=%s source=%s",
+            "candle_ingestion_completed symbol=%s interval=%s received=%s persisted_upserts=%s rejected=%s source=%s",
             symbol,
             interval,
             len(candles),
+            persisted,
+            len(candles) - persisted,
             _candle_storage_source(response),
         )
         
@@ -1106,12 +1109,7 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
 
     for symbol in _auto_paper_symbols():
         try:
-            response = service.get_candles(
-                symbol,
-                interval="1m",
-                period="1d",
-                limit=2,
-            )
+            response = {"candles": latest_candles(symbol, "1m", 2)}
         except Exception:
             logger.exception("Automatic paper market data failed symbol=%s", symbol)
             results[symbol] = {"status": "market_data_error"}
@@ -1133,6 +1131,10 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
         now = datetime.now(timezone.utc).astimezone(latest_at.tzinfo) if latest_at else None
         max_age = validation_settings().reject_after_seconds
         if latest_at is None or now is None or not (0 <= (now - latest_at).total_seconds() <= max_age):
+            results[symbol] = {"status": "stale_candle", "latest_candle": latest_candle}
+            continue
+
+        if not stored_market_data_readiness(latest_at)["execution_fresh"]:
             results[symbol] = {"status": "stale_candle", "latest_candle": latest_candle}
             continue
 
