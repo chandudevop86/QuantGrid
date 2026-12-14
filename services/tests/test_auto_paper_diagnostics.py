@@ -4,7 +4,7 @@ from Backend.application import worker
 
 
 def test_auto_paper_logs_signal_rejection_reasons(monkeypatch, caplog):
-    def fake_run_live_analysis(payload):
+    def fake_run_live_analysis(payload, *, snapshot=None):
         assert payload.auto_trade is True
         assert payload.execution_mode == "paper"
         return {
