@@ -787,3 +787,33 @@ assert dhan_credentials() == {"client_id": None, "access_token": None}
             if child.poll() is None:
                 child.kill()
                 child.wait()
+
+
+def test_dhan_market_feed_rejects_stale_reconnect(monkeypatch):
+    import asyncio
+    import pytest
+    from dhanhq import MarketFeed
+    from Backend.infrastructure.market_data import dhan_sdk
+
+    credentials = {"client_id": "123", "access_token": "first-token"}
+    monkeypatch.setattr(dhan_sdk, "dhan_credentials", lambda: dict(credentials))
+    calls = []
+
+    async def connect(feed):
+        calls.append(feed.access_token)
+
+    monkeypatch.setattr(MarketFeed, "connect", connect)
+    context, factory = dhan_sdk.dhan_market_feed_class()
+    feed = factory(context, [], "v2")
+    try:
+        feed.loop.run_until_complete(feed.connect())
+        credentials["access_token"] = "second-token"
+        with pytest.raises(dhan_sdk.DhanSdkUnavailable, match="credentials changed"):
+            feed.loop.run_until_complete(feed.connect())
+        credentials["access_token"] = None
+        with pytest.raises(dhan_sdk.DhanSdkUnavailable, match="not configured"):
+            feed.loop.run_until_complete(feed.connect())
+        assert calls == ["first-token"]
+    finally:
+        feed.loop.close()
+        asyncio.set_event_loop(None)
