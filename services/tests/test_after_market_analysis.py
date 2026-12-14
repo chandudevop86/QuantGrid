@@ -254,6 +254,8 @@ def test_live_nifty_scan_routes_underlying_signal_to_option_execution(monkeypatc
     monkeypatch.setattr(worker, "validate_live_candle", lambda *a, **k: SimpleNamespace(
         valid_for_execution=True, market_status="LIVE MARKET", model_dump=lambda: {},
     ))
+    # Routing test isolates the execution boundary; readiness has its own regressions.
+    monkeypatch.setattr(worker, "stored_market_data_readiness", lambda *a, **k: {"execution_fresh": True})
     calls = []
 
     def option_fill(candidate, **kwargs):
