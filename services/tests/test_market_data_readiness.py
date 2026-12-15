@@ -201,3 +201,13 @@ def test_ingestion_success_lease_is_bounded(monkeypatch):
     assert publish_ingestion_outcome("NIFTY", "1m", True)
     assert publish_ingestion_outcome("NIFTY", "1m", False)
     assert writes == [({"healthy": True}, 120), ({"healthy": False}, 86400)]
+
+
+def test_legacy_ingestion_success_cannot_authorize_execution(monkeypatch):
+    from Backend.application.market_data_readiness import apply_ingestion_outcome
+    from Backend.application.redis_service import redis_service
+    legacy = {"quantgrid:ingestion:outcome:NIFTY:1m": {"healthy": True}}
+    monkeypatch.setattr(redis_service, "get_json", legacy.get)
+    result = apply_ingestion_outcome({"healthy": True, "execution_fresh": True, "market_live": True}, "NIFTY", "1m")
+    assert result["execution_fresh"] is False
+    assert result["reason"] == "provider_ingestion_unverified"
