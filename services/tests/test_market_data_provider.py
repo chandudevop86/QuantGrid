@@ -1434,6 +1434,7 @@ def test_yahoo_finnifty_without_verified_ticker_fails_before_network(monkeypatch
 @pytest.mark.parametrize("raw,reason", [
     ({"status": "failure", "remarks": "private detail"}, "reported failure"),
     ({"status": "failure", "remarks": {"error_code": "DH-902", "error_message": "private detail"}}, "DH-902: Data API plan required"),
+    ({"status": "failure", "remarks": {"error_code": "808", "error_message": "private detail"}}, r"reported failure \(808\)"),
     ({"data": {}}, "no usable candles"),
     ({"data": {"timestamp": ["invalid"]}}, "malformed"),
 ])
