@@ -64,6 +64,7 @@ def test_opt_in_option_paper_analysis_never_places_spot_simulated_trade(monkeypa
     # is exercised independently against the real gate.
     monkeypatch.setattr(worker, "stored_market_data_readiness",
                         lambda *args, **kwargs: {"execution_fresh": True})
+    monkeypatch.setattr(worker, "apply_ingestion_outcome", lambda readiness, *args: readiness)
     monkeypatch.setattr(worker, "_paper_option_candidate", lambda signals: {
         "status": "candidate_only", "security_id": "12345", "execution_approved": False,
     })
