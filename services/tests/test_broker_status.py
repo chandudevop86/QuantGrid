@@ -625,3 +625,53 @@ def test_shared_dhan_credentials_follow_atomic_rotation(tmp_path, monkeypatch):
     assert dhan_status.dhan_credentials() == {"client_id": None, "access_token": None}
     path.unlink()
     assert dhan_status.dhan_credentials() == {"client_id": None, "access_token": None}
+
+
+def test_shared_dhan_credentials_match_across_independent_backend_worker_processes(tmp_path, monkeypatch):
+    """Both services must read the same atomic snapshot, never their own stale env."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / "shared-credentials.env"
+    monkeypatch.setenv("QUANTGRID_DHAN_SHARED_ENV_FILE", str(path))
+    monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "stale-parent")
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "stale-parent-token")
+    service_root = Path(__file__).resolve().parents[1] / "trading-service"
+    child_env = os.environ.copy()
+    child_env["PYTHONPATH"] = os.pathsep.join([str(service_root), child_env.get("PYTHONPATH", "")])
+    code = """
+import sys
+from Backend.infrastructure.broker.dhan_status import dhan_credentials
+credentials = dhan_credentials()
+assert credentials == {"client_id": "trusted-account", "access_token": sys.argv[1]}
+"""
+    def verify_both(expected):
+        for role in ("backend", "worker"):
+            process_env = dict(child_env)
+            process_env["QUANTGRID_BROKER_CLIENT_ID"] = f"stale-{role}"
+            process_env["QUANTGRID_BROKER_ACCESS_TOKEN"] = f"stale-{role}-token"
+            subprocess.run(
+                [sys.executable, "-c", code, expected],
+                cwd=service_root, env=process_env, check=True, timeout=15,
+            )
+    for token in ("first-test-token", "rotated-test-token"):
+        broker_api._write_env_values(path, {
+            "QUANTGRID_BROKER_CLIENT_ID": "trusted-account",
+            "QUANTGRID_BROKER_ACCESS_TOKEN": token,
+        })
+        verify_both(token)
+
+    # Missing or unsafe shared state must not reuse process-local credentials.
+    path.chmod(0o644)
+    fail_closed_code = """
+from Backend.infrastructure.broker.dhan_status import dhan_credentials
+assert dhan_credentials() == {"client_id": None, "access_token": None}
+"""
+    subprocess.run([sys.executable, "-c", fail_closed_code],
+                   cwd=service_root, env=child_env, check=True, timeout=15)
+    path.unlink()
+    subprocess.run([sys.executable, "-c", fail_closed_code],
+                   cwd=service_root, env=child_env, check=True, timeout=15)
