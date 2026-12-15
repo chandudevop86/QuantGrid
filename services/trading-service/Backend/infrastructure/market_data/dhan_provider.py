@@ -288,6 +288,10 @@ class DhanProvider(EnvConfiguredProvider):
             code = remarks.get("error_code") if isinstance(remarks, dict) else None
             if str(code or raw.get("error_code") or "").upper() == "DH-902":
                 raise MarketDataProviderError("Dhan historical API DH-902: Data API plan required.")
+            # Report only recognized codes, never raw provider messages or credentials.
+            safe_code = str(code or raw.get("error_code") or "").upper()
+            if safe_code in {"805", "808", "DH-901", "DH-903", "DH-904", "DH-905", "DH-906", "DH-907", "DH-908", "DH-909"}:
+                raise MarketDataProviderError(f"Dhan historical API reported failure ({safe_code}).")
             raise MarketDataProviderError("Dhan historical API reported failure.")
         try:
             candles = _normalize_candles(symbol, raw)
