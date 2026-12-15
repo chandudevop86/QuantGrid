@@ -256,6 +256,7 @@ def test_live_nifty_scan_routes_underlying_signal_to_option_execution(monkeypatc
     ))
     # Routing test isolates the execution boundary; readiness has its own regressions.
     monkeypatch.setattr(worker, "stored_market_data_readiness", lambda *a, **k: {"execution_fresh": True})
+    monkeypatch.setattr(worker, "apply_ingestion_outcome", lambda readiness, *args: readiness)
     calls = []
 
     def option_fill(candidate, **kwargs):
