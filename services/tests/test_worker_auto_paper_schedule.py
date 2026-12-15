@@ -42,6 +42,7 @@ def test_periodic_auto_paper_scans_each_candle_once(monkeypatch):
     worker._LAST_AUTO_PAPER_CANDLE.clear()
     monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
     monkeypatch.setattr(worker, "stored_market_data_readiness", lambda stamp: {"execution_fresh": True})
+    monkeypatch.setattr(worker, "apply_ingestion_outcome", lambda readiness, *args: readiness)
     # Both scans must see the exact same market candle; creating a fresh
     # service each call would generate a new timestamp and simulate new data.
     market_service = _MarketService()
@@ -94,6 +95,7 @@ def test_auto_paper_worker_forces_paper_execution(monkeypatch):
 def test_auto_paper_skips_stale_and_future_candles(monkeypatch):
     monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
     monkeypatch.setattr(worker, "stored_market_data_readiness", lambda stamp: {"execution_fresh": True})
+    monkeypatch.setattr(worker, "apply_ingestion_outcome", lambda readiness, *args: readiness)
     worker._LAST_AUTO_PAPER_CANDLE.clear()
     calls = []
     monkeypatch.setattr(worker, "_run_auto_paper_job", lambda payload: calls.append(payload))
@@ -125,6 +127,7 @@ def test_auto_paper_retries_failed_analysis_on_same_candle(monkeypatch):
     worker._LAST_AUTO_PAPER_CANDLE.clear()
     monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
     monkeypatch.setattr(worker, "stored_market_data_readiness", lambda stamp: {"execution_fresh": True})
+    monkeypatch.setattr(worker, "apply_ingestion_outcome", lambda readiness, *args: readiness)
     market = _MarketService()
     monkeypatch.setattr(worker, "latest_candles", lambda symbol, interval, limit: market.get_candles(symbol, interval=interval, period="1d", limit=limit)["candles"])
     monkeypatch.setattr(worker, "_auto_paper_symbols", lambda: ["NIFTY"])
@@ -147,6 +150,7 @@ def test_auto_paper_provider_failure_does_not_block_other_symbols(monkeypatch):
     worker._LAST_AUTO_PAPER_CANDLE.clear()
     monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
     monkeypatch.setattr(worker, "stored_market_data_readiness", lambda stamp: {"execution_fresh": True})
+    monkeypatch.setattr(worker, "apply_ingestion_outcome", lambda readiness, *args: readiness)
     monkeypatch.setattr(worker, "_auto_paper_symbols", lambda: ["NIFTY", "BANKNIFTY"])
 
     class Market(_MarketService):
@@ -174,6 +178,7 @@ def test_auto_paper_reports_insufficient_history(monkeypatch):
     worker._LAST_AUTO_PAPER_CANDLE.clear()
     monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
     monkeypatch.setattr(worker, "stored_market_data_readiness", lambda stamp: {"execution_fresh": True})
+    monkeypatch.setattr(worker, "apply_ingestion_outcome", lambda readiness, *args: readiness)
     market = _MarketService()
     monkeypatch.setattr(worker, "latest_candles", lambda symbol, interval, limit: market.get_candles(symbol, interval=interval, period="1d", limit=limit)["candles"])
     monkeypatch.setattr(worker, "_auto_paper_symbols", lambda: ["NIFTY"])
@@ -193,6 +198,7 @@ def test_auto_paper_recovers_only_after_new_valid_candle(monkeypatch):
     monkeypatch.setattr(worker, "_LAST_AUTO_PAPER_INSUFFICIENT", {})
     monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
     monkeypatch.setattr(worker, "stored_market_data_readiness", lambda stamp: {"execution_fresh": True})
+    monkeypatch.setattr(worker, "apply_ingestion_outcome", lambda readiness, *args: readiness)
     market = _MarketService((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat())
     monkeypatch.setattr(worker, "latest_candles", lambda symbol, interval, limit: market.get_candles(symbol, interval=interval, period="1d", limit=limit)["candles"])
     monkeypatch.setattr(worker, "_auto_paper_symbols", lambda: ["NIFTY"])
@@ -218,6 +224,7 @@ def test_auto_paper_rejects_invalid_candle_count_without_replay(monkeypatch, ana
     monkeypatch.setattr(worker, "_LAST_AUTO_PAPER_INSUFFICIENT", {})
     monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
     monkeypatch.setattr(worker, "stored_market_data_readiness", lambda stamp: {"execution_fresh": True})
+    monkeypatch.setattr(worker, "apply_ingestion_outcome", lambda readiness, *args: readiness)
     market = _MarketService()
     monkeypatch.setattr(worker, "latest_candles", lambda symbol, interval, limit: market.get_candles(symbol, interval=interval, period="1d", limit=limit)["candles"])
     monkeypatch.setattr(worker, "_auto_paper_symbols", lambda: ["NIFTY"])
@@ -361,3 +368,24 @@ def test_provider_fallback_health_is_degraded_even_with_fresh_ltp(monkeypatch):
     assert result["status_reason"] == "provider_error"
     assert result["feed_status"] == "FEED DOWN"
     assert result["cache_status"] == "provider_error_fallback"
+
+
+def test_periodic_scan_blocks_shared_ingestion_failure(monkeypatch):
+    from Backend.application.redis_service import redis_service
+    monkeypatch.setattr(worker, "_LAST_AUTO_PAPER_CANDLE", {})
+    monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
+    monkeypatch.setattr(worker, "_auto_paper_symbols", lambda: ["NIFTY"])
+    monkeypatch.setattr(worker, "latest_candles", lambda *args: [{"timestamp": datetime.now(timezone.utc).isoformat()}])
+    monkeypatch.setattr(worker, "stored_market_data_readiness", lambda stamp: {"execution_fresh": True})
+    monkeypatch.setattr(redis_service, "get_json", lambda key: {"healthy": False})
+    monkeypatch.setattr(worker, "_run_auto_paper_job", lambda payload: pytest.fail("unsafe scan"))
+    assert worker._run_periodic_auto_paper()["symbols"]["NIFTY"]["status"] == "stale_candle"
+    assert worker._LAST_AUTO_PAPER_CANDLE == {}
+
+
+def test_ingestion_failed_publication_prevents_provider_fetch(monkeypatch):
+    monkeypatch.setattr(worker, "_candle_market_hours_only", lambda: False)
+    monkeypatch.setattr(worker, "_candle_symbols", lambda: ["NIFTY"])
+    monkeypatch.setattr(worker, "get_market_data_service", lambda: SimpleNamespace(get_candles=lambda *a, **k: pytest.fail("unsafe fetch")))
+    monkeypatch.setattr(worker, "publish_ingestion_outcome", lambda *args: False)
+    worker._run_candle_ingestion()
