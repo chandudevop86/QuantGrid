@@ -81,7 +81,7 @@ from Backend.application.candle_validation import get_market_session, normalize_
 from Backend.application.market_data_store import (
     store_candles, latest_candles
 )
-from Backend.application.market_data_readiness import stored_market_data_readiness, publish_ingestion_outcome
+from Backend.application.market_data_readiness import stored_market_data_readiness, publish_ingestion_outcome, apply_ingestion_outcome
 
 from Backend.application.notification_retry import NotificationRetryWorker
 from Backend.application.worker_progress import record_worker_progress
@@ -1149,7 +1149,7 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
             results[symbol] = {"status": "stale_candle", "latest_candle": latest_candle}
             continue
 
-        if not stored_market_data_readiness(latest_at)["execution_fresh"]:
+        if not apply_ingestion_outcome(stored_market_data_readiness(latest_at), symbol, "1m")["execution_fresh"]:
             results[symbol] = {"status": "stale_candle", "latest_candle": latest_candle}
             continue
 
