@@ -12,7 +12,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from Backend.application.candle_validation import validate_live_candle, normalize_timestamp, _interval_seconds
-from Backend.application.market_data_readiness import stored_market_data_readiness
+from Backend.application.market_data_readiness import stored_market_data_readiness, apply_ingestion_outcome
 from Backend.application.dto import serialize_signal
 from Backend.application.job_events import publish_job_update
 from Backend.application.kill_switch import kill_switch_status
@@ -165,6 +165,12 @@ def run_live_analysis(payload: LiveAnalysisPayload, *, snapshot: dict | None = N
     trend_candles = _prepare_strategy_candles(trend_response)
     hourly_candles = _prepare_strategy_candles(hourly_response)
     execution_timestamp = candles[-1].get("timestamp") if candles else None
+
+    def execution_ready():
+        readiness = stored_market_data_readiness(
+            execution_timestamp, interval_seconds=_interval_seconds(payload.interval),
+        )
+        return apply_ingestion_outcome(readiness, payload.symbol, "1m")["execution_fresh"]
     service = TradingService()
     candle_validation = validate_live_candle(
         candles,
@@ -225,7 +231,7 @@ def run_live_analysis(payload: LiveAnalysisPayload, *, snapshot: dict | None = N
             auto_trade_blocked_reason = f"MARKET_DATA_NOT_EXECUTABLE: {market_status}"
         elif market_status.upper() != "LIVE MARKET":
             auto_trade_blocked_reason = f"MARKET_NOT_LIVE_FOR_EXECUTION: {market_status}"
-        elif not stored_market_data_readiness(execution_timestamp, interval_seconds=_interval_seconds(payload.interval))["execution_fresh"]:
+        elif not execution_ready():
             auto_trade_blocked_reason = "MARKET_DATA_NOT_EXECUTABLE: COMPLETED_CANDLE_REQUIRED"
 
     # An explicit PAPER-ONLY option pilot must never treat underlying NIFTY
@@ -248,16 +254,10 @@ def run_live_analysis(payload: LiveAnalysisPayload, *, snapshot: dict | None = N
             auto_trades = [execute_option_paper(
                 signal, capital=payload.capital, risk_pct=payload.risk_pct,
                 rr_ratio=payload.rr_ratio,
-                candle_ready=lambda: stored_market_data_readiness(
-                    execution_timestamp,
-                    interval_seconds=_interval_seconds(payload.interval),
-                )["execution_fresh"],
+                candle_ready=execution_ready,
             ) for signal in signals]
         else:
-            auto_trades = _generate_paper_trades(signals, candle_ready=lambda: stored_market_data_readiness(
-                execution_timestamp,
-                interval_seconds=_interval_seconds(payload.interval),
-            )["execution_fresh"])
+            auto_trades = _generate_paper_trades(signals, candle_ready=execution_ready)
     if any(str(trade.get("reason") or "").startswith("MARKET_DATA_NOT_EXECUTABLE") for trade in auto_trades):
         auto_trade_blocked_reason = "MARKET_DATA_NOT_EXECUTABLE: COMPLETED_CANDLE_REQUIRED"
     if option_paper_pilot and auto_trade_blocked_reason is None:
