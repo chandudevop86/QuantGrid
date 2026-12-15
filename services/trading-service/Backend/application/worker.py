@@ -301,6 +301,10 @@ def _run_candle_ingestion():
 
 
     for symbol in symbols:
+        # Invalidate the previous success before attempting a new ingestion.
+        if not publish_ingestion_outcome(symbol, interval, False):
+            logger.error("candle_ingestion_publication_failed symbol=%s interval=%s", symbol, interval)
+            continue
 
         try:
             response = service.get_candles(
@@ -355,7 +359,9 @@ def _run_candle_ingestion():
         )
 
 
-        publish_ingestion_outcome(symbol, interval, persisted > 0)
+        if not publish_ingestion_outcome(symbol, interval, persisted > 0):
+            logger.error("candle_ingestion_publication_failed symbol=%s interval=%s", symbol, interval)
+            continue
         logger.info(
             "candle_ingestion_completed symbol=%s interval=%s received=%s persisted_upserts=%s rejected=%s source=%s",
             symbol,
