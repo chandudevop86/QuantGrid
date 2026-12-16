@@ -857,3 +857,57 @@ def test_dhan_sdk_receiving_and_cleanup(monkeypatch):
     finally:
         feed.loop.close()
         asyncio.set_event_loop(None)
+
+
+def test_dhan_provider_tick_receiving_cleanup(monkeypatch):
+    import pytest
+    from Backend.infrastructure.market_data import dhan_provider
+
+    events = []
+    failure = RuntimeError("receive failed")
+    state = {"receive_error": False, "cleanup_error": False}
+
+    class Feed:
+        Ticker = 15
+
+        def __init__(self, context, instruments, version):
+            events.append(("init", instruments, version))
+
+        def run(self):
+            events.append("receive")
+            if state["receive_error"]:
+                raise failure
+
+        def close_connection(self):
+            events.append("close")
+            if state["cleanup_error"]:
+                raise ValueError("cleanup failed")
+
+    provider = dhan_provider.DhanProvider()
+    monkeypatch.setattr(provider, "_require_configured", lambda: None)
+    monkeypatch.setattr(provider, "resolve_instrument", lambda symbol: {
+        "security_id": "13", "exchange_segment": "IDX_I"
+    })
+    monkeypatch.setattr(dhan_provider, "dhan_market_feed_class", lambda: (object(), Feed))
+
+    provider.subscribe_ticks(["NIFTY"])
+    assert events == [("init", [("IDX_I", "13", 15)], "v2"), "receive", "close"]
+
+    events.clear()
+    state["receive_error"] = True
+    state["cleanup_error"] = True
+    with pytest.raises(RuntimeError) as caught:
+        provider.subscribe_ticks(["NIFTY"])
+    assert caught.value is failure
+    assert events[-2:] == ["receive", "close"]
+
+    events.clear()
+    state["receive_error"] = False
+    with pytest.raises(ValueError, match="cleanup failed"):
+        provider.subscribe_ticks(["NIFTY"])
+    assert events[-2:] == ["receive", "close"]
+
+    events.clear()
+    with pytest.raises(dhan_provider.MarketDataProviderError, match="requires instruments"):
+        provider.subscribe_ticks([])
+    assert events == []
