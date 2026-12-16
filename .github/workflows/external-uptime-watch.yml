@@ -42,7 +42,7 @@ jobs:
             const existing = issues.find(i => !i.pull_request && i.title === title && i.body?.includes(marker));
             const healthy = process.env.HEALTHY === 'true';
             if (!healthy) {
-              const body = marker + '\nPublic https://quantgrid.info/api/health did not report healthy API, database and Redis status. ' +
+              const body = marker + '\\nPublic https://quantgrid.info/api/health did not report healthy API, database and Redis status. ' +
                 'Check EC2, nginx, backend and networking. No automated restart or trading action was performed.';
               if (!existing) {
                 await github.rest.issues.create({owner, repo, title, body, labels: []});

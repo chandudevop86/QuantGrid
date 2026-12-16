@@ -26,17 +26,21 @@ case "${ACTION}" in
     install -d -m 0700 "${BACKUP_DIR}"
     backup_file="${2:-${BACKUP_DIR}/quantgrid-$(date -u +%Y%m%dT%H%M%SZ).dump}"
     umask 077
-    pg_dump --format=custom --no-owner --no-acl --file="${backup_file}" "${DATABASE_URL}"
+    "$(python_bin)" "${APP_DIR}/scripts/postgres_archive.py" backup "${backup_file}"
     pg_restore --list "${backup_file}" >/dev/null
     sha256sum "${backup_file}" >"${backup_file}.sha256"
+    "$(python_bin)" "${APP_DIR}/scripts/option_ledger_backup.py" backup "${backup_file}" \
+      "${QUANTGRID_OPTION_PAPER_LEDGER:-${TRADING_SERVICE_DIR}/Backend/data/option_paper.sqlite3}"
     echo "Backup created and verified: ${backup_file}"
     ;;
   verify)
     backup_file="${2:?Usage: $0 verify <backup.dump>}"
     command -v pg_restore >/dev/null 2>&1 || { echo "pg_restore is not installed." >&2; exit 1; }
     [[ -f "${backup_file}" ]] || { echo "Backup not found: ${backup_file}" >&2; exit 1; }
-    [[ -f "${backup_file}.sha256" ]] && sha256sum --check "${backup_file}.sha256"
+    [[ -f "${backup_file}.sha256" ]] || { echo "Backup checksum missing." >&2; exit 1; }
+    sha256sum --check "${backup_file}.sha256"
     pg_restore --list "${backup_file}" >/dev/null
+    "$(python_bin)" "${APP_DIR}/scripts/option_ledger_backup.py" verify "${backup_file}"
     echo "Backup archive is readable: ${backup_file}"
     ;;
   restore)
@@ -48,7 +52,13 @@ case "${ACTION}" in
     [[ -n "${RESTORE_DATABASE_URL:-}" ]] || { echo "RESTORE_DATABASE_URL is required." >&2; exit 1; }
     [[ -f "${backup_file}" ]] || { echo "Backup not found: ${backup_file}" >&2; exit 1; }
     command -v pg_restore >/dev/null 2>&1 || { echo "pg_restore is not installed." >&2; exit 1; }
-    pg_restore --exit-on-error --no-owner --no-acl --clean --if-exists --dbname="${RESTORE_DATABASE_URL}" "${backup_file}"
+    [[ -f "${backup_file}.sha256" ]] || { echo "Backup checksum missing." >&2; exit 1; }
+    sha256sum --check "${backup_file}.sha256"
+    "$(python_bin)" "${APP_DIR}/scripts/option_ledger_backup.py" restore-check "${backup_file}" \
+      ${RESTORE_OPTION_PAPER_LEDGER:+"${RESTORE_OPTION_PAPER_LEDGER}"}
+    "$(python_bin)" "${APP_DIR}/scripts/postgres_archive.py" restore "${backup_file}"
+    "$(python_bin)" "${APP_DIR}/scripts/option_ledger_backup.py" restore "${backup_file}" \
+      ${RESTORE_OPTION_PAPER_LEDGER:+"${RESTORE_OPTION_PAPER_LEDGER}"}
     echo "Restore completed. Run database.sh check against the restored target."
     ;;
   *)

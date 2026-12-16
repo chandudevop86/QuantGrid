@@ -66,12 +66,12 @@ def test_database_script_exposes_expected_check_command_without_duplicate_schema
 
 def test_database_backup_requires_explicit_restore_authorization():
     script = _text("database-backup.sh")
-    assert "pg_dump --format=custom" in script
+    assert 'scripts/postgres_archive.py" backup' in script
     assert "pg_restore --list" in script
     assert "sha256sum" in script
     assert 'ALLOW_DATABASE_RESTORE:-}" == "YES"' in script
     assert "RESTORE_DATABASE_URL is required" in script
-    assert "--exit-on-error" in script
+    assert 'scripts/postgres_archive.py" restore' in script
 
 
 def test_health_check_waits_and_prints_backend_diagnostics():
@@ -297,3 +297,106 @@ def test_nginx_api_prefix_maps_unified_readiness_to_backend_route():
     assert "proxy_pass http://127.0.0.1:8000/;" in nginx
     assert '@app.get("/readiness/trading")' in main
     assert '@app.get("/api/readiness/trading")' in main
+
+
+def test_production_watchdog_timer_activation_is_a_required_gate():
+    script = _text("deploy-production.sh")
+    enable = "systemctl_run enable --now quantgrid-host-watchdog.timer"
+    active = "systemctl_run is-active quantgrid-host-watchdog.timer"
+    assert script.index(enable) < script.index(active) < script.index('health_check "${BASE_URL}/health"')
+
+
+def test_production_watchdog_release_validation_and_legacy_rollback():
+    script = _text("deploy-production.sh")
+    assert 'git cat-file -e "${rollback_commit}:${path}"' in script
+    assert 'elif [[ "${watchdog_count}" != "0" || -z "${ROLLBACK_REF}" ]]' in script
+    assert script.index("Deployment refused: incomplete watchdog files.") < script.index("Backing up PostgreSQL")
+    assert "systemctl_run disable --now quantgrid-host-watchdog.timer" in script
+    assert 'if [[ "${DRY_RUN}" != "1" && "${watchdog_available}" == "1" ]]; then' in script
+
+
+def test_watchdog_deployment_shell_branches(tmp_path):
+    """Execute the actual shell gates with isolated files and mocked systemctl."""
+    import subprocess
+
+    script = _text("deploy-production.sh")
+    validation = script[script.index("watchdog_files=("):script.index('log "Backing up PostgreSQL')]
+    activation = script[script.index('if [[ "${watchdog_available}" == "1" ]]; then\n  systemctl_run enable --now'):script.index('health_check "${BASE_URL}/health"')]
+    paths = (
+        "scripts/host_watchdog.py",
+        "deploy/systemd/quantgrid-host-watchdog.service",
+        "deploy/systemd/quantgrid-host-watchdog.timer",
+    )
+    def execute(rollback="", timer_status=0):
+        return subprocess.run(
+            ["bash", "-c", 'set -euo pipefail\nAPP_DIR="$1"\nROLLBACK_REF="$2"\nDRY_RUN=0\n'
+             'systemctl_run() { echo "$*"; if [[ "$1" == is-active ]]; then return "${TIMER_STATUS}"; fi; }\n'
+             + 'TIMER_STATUS="$3"\n' + validation + activation + 'echo completed\n',
+             "test", str(tmp_path), rollback, str(timer_status)],
+            capture_output=True, text=True, check=False,
+        )
+
+    missing = execute()
+    assert missing.returncode != 0
+    assert "incomplete watchdog files" in missing.stderr
+    legacy = execute("legacy")
+    assert legacy.returncode == 0
+    assert "enable --now" not in legacy.stdout
+    for path in paths:
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.touch()
+    healthy = execute()
+    assert healthy.returncode == 0
+    assert "is-active quantgrid-host-watchdog.timer" in healthy.stdout
+    inactive = execute(timer_status=3)
+    assert inactive.returncode == 3
+    assert "completed" not in inactive.stdout
+    (tmp_path / paths[0]).unlink()
+    partial = execute("legacy")
+    assert partial.returncode != 0
+    assert "incomplete watchdog files" in partial.stderr
+
+
+def test_watchdog_dry_run_uses_rollback_git_tree(tmp_path):
+    import subprocess
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "user.name", "Regression Test")
+    git("commit", "--allow-empty", "-m", "legacy")
+    legacy = git("rev-parse", "HEAD")
+    paths = (
+        "scripts/host_watchdog.py",
+        "deploy/systemd/quantgrid-host-watchdog.service",
+        "deploy/systemd/quantgrid-host-watchdog.timer",
+    )
+    for index, path in enumerate(paths):
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("fixture\n")
+        git("add", path)
+        if index == 0:
+            git("commit", "-m", "partial")
+            partial = git("rev-parse", "HEAD")
+    git("commit", "-m", "complete")
+    complete = git("rev-parse", "HEAD")
+    script = _text("deploy-production.sh")
+    validation = script[script.index("watchdog_files=("):script.index('log "Backing up PostgreSQL')]
+    for ref, expected in ((legacy, "0"), (partial, None), (complete, "1")):
+        result = subprocess.run(
+            ["bash", "-c", 'set -euo pipefail\nDRY_RUN=1\nROLLBACK_REF="$1"\nrollback_commit="$1"\nAPP_DIR="$PWD"\n'
+             + validation + 'echo "$watchdog_available"\n', "test", ref],
+            cwd=tmp_path, capture_output=True, text=True, check=False,
+        )
+        if expected is None:
+            assert result.returncode != 0
+            assert "incomplete watchdog files" in result.stderr
+        else:
+            assert result.returncode == 0, result.stderr
+            assert result.stdout.strip() == expected
+        assert git("rev-parse", "HEAD") == complete
+        assert git("status", "--porcelain") == ""

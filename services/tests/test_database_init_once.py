@@ -76,3 +76,33 @@ def test_fallback_engine_is_cached_after_rebinding(monkeypatch):
     database.init_database()
     database.init_database()
     assert len(calls) == 1
+
+
+def test_request_session_releases_connection_after_failure(monkeypatch, tmp_path):
+    import pytest
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import QueuePool
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'pool.sqlite3'}",
+        poolclass=QueuePool, pool_size=1, max_overflow=0, pool_timeout=0.2,
+    )
+    monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=engine))
+    try:
+        for _ in range(10):
+            dependency = database.get_db()
+            session = next(dependency)
+            session.execute(text("SELECT 1"))
+            assert engine.pool.checkedout() == 1
+            with pytest.raises(RuntimeError, match="request failed"):
+                dependency.throw(RuntimeError("request failed"))
+            assert engine.pool.checkedout() == 0
+        dependency = database.get_db()
+        try:
+            assert next(dependency).execute(text("SELECT 1")).scalar() == 1
+        finally:
+            dependency.close()
+        assert engine.pool.checkedout() == 0
+    finally:
+        engine.dispose()

@@ -111,3 +111,12 @@ def test_nginx_installer_validates_and_renders_client_domain():
     assert "-L /etc/nginx/sites-enabled/default" in installer
     assert "sudo unlink /etc/nginx/sites-enabled/default" in installer
     assert 'exec bash "${SCRIPT_DIR}/nginx.sh" install' in legacy
+
+
+def test_internal_broker_readiness_not_publicly_proxied():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    for name in ("quantgrid.conf", "quantgrid-http.conf"):
+        config = (root / "deploy" / "nginx" / name).read_text()
+        assert "location = /health/broker-readiness { return 404; }" in config
+        assert "location = /api/health/broker-readiness { return 404; }" in config
