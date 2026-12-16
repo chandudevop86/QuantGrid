@@ -358,8 +358,20 @@ class DhanProvider(EnvConfiguredProvider):
                 )
             )
 
+        if not instruments:
+            raise MarketDataProviderError("Dhan tick subscription requires instruments.")
+
         feed = market_feed(context, instruments, "v2")
-        feed.run_forever()
+        try:
+            feed.run()
+        except BaseException:
+            try:
+                feed.close_connection()
+            except Exception:
+                logger.warning("Dhan tick feed cleanup failed.")
+            raise
+        else:
+            feed.close_connection()
 
 
 # --- Helper Functions (Outside Class Block) ---
