@@ -83,6 +83,7 @@ from Backend.application.market_data_store import (
 )
 
 from Backend.application.notification_retry import NotificationRetryWorker
+from Backend.application.worker_progress import record_worker_progress
 
 
 
@@ -108,6 +109,7 @@ WORKER_ID = socket.gethostname()
 _LAST_STOCK_RESEARCH_DATE: str | None = None
 _LAST_FUND_RESEARCH_WEEK: str | None = None
 _LAST_AUTO_PAPER_CANDLE: dict[str, str] = {}
+_LAST_AUTO_PAPER_INSUFFICIENT: dict[str, str] = {}
 
 
 
@@ -414,6 +416,8 @@ def _run_auto_paper_job(
 
     for strategy_name in strategies:
 
+        record_worker_progress("auto_paper_strategy")
+
         live_payload = LiveAnalysisPayload(
 
             symbol=str(
@@ -471,13 +475,16 @@ def _run_auto_paper_job(
             logger.info(
                 "auto_paper_signal_diagnostics "
                 "strategy=%s active=%s rejected=%s stale=%s "
-                "trades=%s blocked_reason=%s "
+                "persisted_paper_trades=%s no_trade=%s no_trade_reasons=%s paper_trade_ids=%s blocked_reason=%s "
                 "rejected_reasons=%s stale_reasons=%s",
                 strategy_name,
                 len(analysis.get("signals", [])),
                 len(analysis.get("rejected_signals", [])),
                 len(analysis.get("stale_signals", [])),
-                len(analysis.get("trades", [])),
+                sum(trade.get("status") == "paper_simulated" for trade in analysis.get("trades", [])),
+                sum(trade.get("status") == "no_trade" for trade in analysis.get("trades", [])),
+                [trade.get("reason") for trade in analysis.get("trades", []) if trade.get("status") == "no_trade"],
+                [trade.get("paper_trade_id") for trade in analysis.get("trades", []) if trade.get("status") == "paper_simulated"],
                 analysis.get("auto_trade_blocked_reason"),
                 [
                     item.get("decision", {}).get("reason")
@@ -585,6 +592,11 @@ async def _run_exit_monitor_job_async(
     )
 
 
+
+    if execution_mode == "paper":
+        from Backend.application.options.auto_paper_execution import monitor_option_positions
+
+        monitor_option_positions()
 
     with SessionLocal() as db:
 
@@ -985,9 +997,22 @@ def _paper_reconciliation_interval() -> float:
 def _run_periodic_paper_reconciliation() -> dict[str, Any]:
     # Intentionally hard-coded. Periodic reconciliation introduced for the
     # automated paper lifecycle must never inherit or switch to live mode.
-    return _run_reconciliation_job(
-        {"execution_mode": "paper"}
-    )
+    from Backend.application.options.auto_paper_execution import monitor_option_positions
+
+    result = None
+    try:
+        result = _run_reconciliation_job({"execution_mode": "paper"})
+        return result
+    finally:
+        try:
+            option_result = monitor_option_positions()
+        except Exception:
+            record_worker_progress("option_exit_monitor_failed", option_recovery_count=1)
+            raise
+        if isinstance(option_result, dict):
+            record_worker_progress("option_exit_monitor", option_recovery_count=len(option_result.get("errors", [])))
+            if isinstance(result, dict):
+                result["option_paper"] = option_result
 
 
 def _exit_monitor_enabled():
@@ -1113,7 +1138,11 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
 
         if _LAST_AUTO_PAPER_CANDLE.get(symbol) == latest_candle:
             results[symbol] = {
-                "status": "already_scanned",
+                "status": (
+                    "insufficient_history"
+                    if _LAST_AUTO_PAPER_INSUFFICIENT.get(symbol) == latest_candle
+                    else "already_scanned"
+                ),
                 "latest_candle": latest_candle,
             }
             continue
@@ -1122,24 +1151,32 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
             {
                 "symbol": symbol,
                 "interval": "1m",
-                "period": "1d",
+                "period": "5d",
                 "capital": 100000,
                 "risk_pct": 1,
                 "rr_ratio": 2,
             }
         )
 
-        # Failed analyses may be retried while this candle is still fresh.
-        # Persisted paper trades already deduplicate by strategy/symbol/time.
         analyses = results[symbol].get("strategies", {"single": results[symbol]})
         if any("error" in analysis for analysis in analyses.values()):
             results[symbol]["status"] = "analysis_error"
+        elif not analyses or any(
+            type(analysis.get("candles_analyzed")) is not int
+            or analysis["candles_analyzed"] < 30
+            for analysis in analyses.values()
+        ):
+            results[symbol]["status"] = "insufficient_history"
+            # Do not replay a partially executed strategy batch on the same candle.
+            _LAST_AUTO_PAPER_INSUFFICIENT[symbol] = latest_candle
+            _LAST_AUTO_PAPER_CANDLE[symbol] = latest_candle
         else:
+            _LAST_AUTO_PAPER_INSUFFICIENT.pop(symbol, None)
             _LAST_AUTO_PAPER_CANDLE[symbol] = latest_candle
 
     return {
         "status": "partial_failure" if any(
-            result.get("status") in {"market_data_error", "analysis_error"}
+            result.get("status") in {"market_data_error", "analysis_error", "insufficient_history", "no_market_data", "missing_candle_timestamp", "stale_candle"}
             for result in results.values()
         ) else "completed",
         "execution_mode": "paper",
@@ -1251,6 +1288,7 @@ def run_worker_loop(
         "QuantGrid worker started id=%s",
         WORKER_ID
     )
+    record_worker_progress("started")
 
 
     next_heartbeat = time.monotonic()
@@ -1274,6 +1312,8 @@ def run_worker_loop(
         # -------------------------
 
         if time.monotonic() >= next_heartbeat:
+
+            record_worker_progress("worker_loop")
 
             redis_service.write_worker_heartbeat(
                 {
@@ -1362,11 +1402,18 @@ def run_worker_loop(
             and
             time.monotonic() >= next_auto_paper_check
         ):
+            record_worker_progress("auto_paper_scan", scan_status="started")
             try:
                 result = _run_periodic_auto_paper()
                 logger.info("auto_paper_periodic_scan result=%s", result.get("status"))
+                scan_status = str(result.get("status") or "unknown")
+                if any(item.get("status") in {"no_market_data", "stale_candle", "missing_candle_timestamp"}
+                       for item in result.get("symbols", {}).values()):
+                    scan_status = "degraded"
+                record_worker_progress("auto_paper_scan", scan_status=scan_status)
             except Exception:
                 logger.exception("Automatic paper scan failed")
+                record_worker_progress("auto_paper_scan", scan_status="failed")
 
             next_auto_paper_check = (
                 time.monotonic()

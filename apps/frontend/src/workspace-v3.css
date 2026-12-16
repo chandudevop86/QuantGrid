@@ -301,3 +301,168 @@ body, button, input, select, textarea { -webkit-font-smoothing: antialiased; }
 @media (prefers-reduced-motion: reduce) {
   .qg-workspace-v3 *, .qg-command-layer * {animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important;}
 }
+
+/* Workspace V4: compact graphite terminal, accessible responsive cards. */
+.qg-workspace-v3 { background: #0b1018; }
+.qg-workspace-v3 .qg-sidebar.sidebar { background: #101722; border-color: #293444; }
+.qg-workspace-v3 .qg-app-header { background: #101722; border-color: #293444; }
+.qg-workspace-v3 .qg-workspace-context { background: #101722; border-color: #293444; }
+.qg-workspace-v3 .app-content { padding: clamp(12px, 1.7vw, 26px); }
+.qg-workspace-v3 .page-heading h1 { font-size: clamp(22px, 2.2vw, 32px); letter-spacing: -.035em; }
+.qg-workspace-v3 .metric-card { background: #151e2b; border: 1px solid #303d50; border-radius: 10px; box-shadow: none; min-width: 0; font-variant-numeric: tabular-nums; }
+.qg-workspace-v3 .metric-card strong { overflow-wrap: anywhere; }
+.qg-workspace-v3 .dashboard-section { border-radius: 12px; }
+.qg-workspace-v3 .qg-sidebar .nav-link { border-radius: 6px; }
+.qg-workspace-v3 .qg-sidebar .nav-link.active { background: #18353c; }
+.qg-workspace-v3 :is(button,a,input,select,summary):focus-visible { outline: 2px solid #79e8df; outline-offset: 3px; }
+.qg-workspace-v3 .qg-safety-panel { margin-bottom: 20px; padding: 16px; border: 1px solid #344459; background: #101925; }
+.qg-safety-panel .section-header { display: flex; flex-wrap: wrap; gap: 12px; }
+.qg-safety-panel .metric-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,150px),1fr)); gap: 10px; }
+.qg-safety-panel .metric-card { display: grid; align-content: start; gap: 8px; padding: 12px; }
+.qg-safety-panel .metric-card span,.qg-safety-panel .metric-card small { color: #aebfd2; font-size: 12px; overflow-wrap: anywhere; }
+.qg-safety-panel .metric-card strong { font-size: 18px; color: #f0f6ff; }
+.qg-safety-panel details { margin-top: 12px; border-top: 1px solid #344459; padding-top: 10px; }
+.qg-safety-panel summary { cursor: pointer; color: #c6d9eb; font-weight: 650; padding: 8px 0; }
+.qg-safety-panel button:disabled { background: #252f3e; color: #b8c4d2; border: 1px solid #46546a; cursor: not-allowed; }
+@media (max-width: 640px) {
+  .qg-workspace-v3 .app-content { padding: 12px; }
+  .qg-safety-panel .metric-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .qg-safety-panel .metric-card { padding: 10px; }
+  .qg-safety-panel .metric-card strong { font-size: 15px; }
+}
+@media (max-width: 360px) { .qg-safety-panel .metric-grid { grid-template-columns: minmax(0,1fr); } }
+
+/* Option ticket: distinguish direction selection without implying a signal. */
+.qg-workspace-v3 .option-buyer-panel { background: #101925; border: 1px solid #344459; padding: clamp(12px,2vw,24px); }
+.option-buyer-panel .option-buyer-direction { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:16px 0; }
+.option-buyer-panel .option-buyer-side { min-height:44px; border:1px solid #46546a; border-radius:8px; background:#182433; color:#dbe8f5; font-weight:750; }
+.option-buyer-panel .option-buyer-side[aria-pressed="true"] { border-color:#79e8df; background:#18353c; color:#b9fff6; box-shadow:inset 0 -3px #79e8df; }
+.option-buyer-panel .option-buyer-side:disabled { opacity:.65; cursor:not-allowed; }
+.option-buyer-panel .option-buyer-field { display:grid; gap:8px; margin:14px 0; }
+.option-buyer-panel .option-buyer-field :is(input,select) { min-height:44px; width:100%; max-width:100%; box-sizing:border-box; }
+.option-buyer-panel .metric-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); gap:10px; }
+.option-buyer-panel .metric-card { padding:12px; min-width:0; }
+.option-buyer-panel :is(.option-buyer-screening,.option-buyer-execution) { padding:12px; border:1px solid #344459; border-radius:8px; color:#c6d9eb; background:#151e2b; overflow-wrap:anywhere; }
+@media(max-width:640px) {
+ .option-buyer-panel .metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .option-buyer-panel button { min-height:44px; }
+}
+@media(max-width:360px) { .option-buyer-panel .metric-grid { grid-template-columns:minmax(0,1fr); } }
+
+/* Option chain matrix: neutral strike axis, distinct CE/PE column groups. */
+.qg-workspace-v3 .option-chain-command { background:#101925; border:1px solid #344459; border-radius:12px; padding:16px; gap:14px; flex-wrap:wrap; }
+.qg-workspace-v3 .option-chain-spot { font-size:clamp(22px,3vw,32px); font-variant-numeric:tabular-nums; }
+.qg-workspace-v3 .option-chain-primary { min-width:0; border:1px solid #344459; background:#101925; }
+.qg-workspace-v3 .option-chain-wrap { overflow-x:auto; max-width:100%; overscroll-behavior-x:contain; }
+.qg-workspace-v3 .option-chain-table { min-width:880px; border-collapse:separate; border-spacing:0; font-variant-numeric:tabular-nums; }
+.qg-workspace-v3 .option-chain-table :is(th,td) { padding:9px 10px; white-space:nowrap; text-align:right; border-bottom:1px solid #293748; }
+.qg-workspace-v3 .option-chain-table thead th { background:#192635; color:#c9d9e9; }
+.qg-workspace-v3 .option-chain-table .option-side-heading { text-align:center; letter-spacing:.12em; }
+.qg-workspace-v3 .option-chain-table .option-side-heading:first-child { color:#a7eee3; }
+.qg-workspace-v3 .option-chain-table .option-side-heading:last-child { color:#c4c9ff; }
+.qg-workspace-v3 .option-chain-table :is(.option-strike-heading,.option-strike-cell) { text-align:center; background:#202d3e; border-inline:1px solid #46546a; }
+.qg-workspace-v3 .option-chain-table .option-atm-row td { border-block:1px solid #679f9f; }
+.qg-workspace-v3 .option-chain-table .option-atm-row .option-strike-cell { background:#21464a; color:#d1fff8; }
+.qg-workspace-v3 .option-contract-trigger { min-height:38px; border-radius:6px; font-variant-numeric:tabular-nums; }
+.qg-workspace-v3 .option-contract-trigger:hover { background:#26384a; }
+.qg-workspace-v3 :is(.option-chain-range,.option-contract-intervals) { display:flex; flex-wrap:wrap; gap:6px; }
+.qg-workspace-v3 :is(.option-chain-range,.option-contract-intervals) button { min-height:38px; border:1px solid #46546a; border-radius:7px; }
+.qg-workspace-v3 :is(.option-chain-range,.option-contract-intervals) button.active { background:#18353c; color:#b9fff6; border-color:#79e8df; }
+.qg-workspace-v3 .option-contract-drawer { background:#101925; border-color:#344459; max-width:100vw; box-sizing:border-box; }
+@media(max-width:640px) {
+ .qg-workspace-v3 .option-chain-command { display:grid; grid-template-columns: minmax(0,1fr); }
+ .qg-workspace-v3 .option-chain-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .qg-workspace-v3 .option-chain-table :is(th,td) { padding:8px; }
+ .qg-workspace-v3 .option-contract-trigger { min-height:44px; }
+ .qg-workspace-v3 .option-contract-drawer { width:100%; }
+}
+
+/* Shared candlestick panel */
+.qg-workspace-v3 .candle-chart { background:#0d1520; border:1px solid #344459; border-radius:10px; padding:12px; min-width:0; font-variant-numeric:tabular-nums; }
+.qg-workspace-v3 .candle-plot { background-image:linear-gradient(to bottom,#293748 1px,transparent 1px); background-size:100% 25%; overflow-x:auto; }
+.qg-workspace-v3 .price-axis { color:#b6c8da; font-size:11px; }
+.qg-workspace-v3 .candle-body.up { background:#43c6a5; }
+.qg-workspace-v3 .candle-body.down { background:#f07887; }
+.qg-workspace-v3 .candle-column > span { color:#aebfd2; font-size:10px; }
+@media(max-width:640px) { .qg-workspace-v3 .candle-chart { padding:8px; } }
+
+/* Portfolio workspace: clear account context and aligned financial values. */
+.qg-workspace-v3 .positions-page .position-summary-bar { background:#101925; border:1px solid #344459; border-radius:12px; padding:16px; gap:16px; flex-wrap:wrap; font-variant-numeric:tabular-nums; }
+.qg-workspace-v3 .positions-page .position-summary-bar strong { font-size:clamp(18px,2.2vw,28px); overflow-wrap:anywhere; }
+.qg-workspace-v3 .positions-page .portfolio-insight-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:12px; }
+.qg-workspace-v3 .positions-page .portfolio-insight-card { background:#151e2b; border:1px solid #303d50; border-radius:10px; padding:14px; min-width:0; font-variant-numeric:tabular-nums; }
+.qg-workspace-v3 .positions-page .position-toolbar { display:flex; flex-wrap:wrap; gap:12px; }
+.qg-workspace-v3 .positions-page .position-search { flex:1 1 240px; min-width:0; }
+.qg-workspace-v3 .positions-page .position-search input { width:100%; min-height:44px; box-sizing:border-box; }
+.qg-workspace-v3 .positions-page .position-filter { display:flex; flex-wrap:wrap; gap:6px; }
+.qg-workspace-v3 .positions-page .position-filter button { min-height:40px; border:1px solid #46546a; border-radius:7px; }
+.qg-workspace-v3 .positions-page .position-filter button.active { background:#18353c; color:#b9fff6; border-color:#79e8df; }
+.qg-workspace-v3 .positions-page .position-book { background:#101925; border:1px solid #344459; min-width:0; }
+.qg-workspace-v3 .positions-page .position-table-wrap { max-width:100%; overflow-x:auto; }
+.qg-workspace-v3 .positions-page .position-table { font-variant-numeric:tabular-nums; }
+.qg-workspace-v3 .positions-page .position-table th { background:#192635; color:#c9d9e9; }
+.qg-workspace-v3 .positions-page .position-table td { border-bottom:1px solid #293748; }
+.qg-workspace-v3 .positions-page .position-table .is-positive { color:#65d9b7; }
+.qg-workspace-v3 .positions-page .position-table .is-negative { color:#ff9aa7; }
+.qg-workspace-v3 .positions-page .position-exit-button { min-height:40px; border-radius:7px; }
+.qg-workspace-v3 .positions-page .position-exit-modal { background:#151e2b; border:1px solid #46546a; max-width:calc(100vw - 24px); box-sizing:border-box; max-height:90dvh; overflow:auto; }
+@media(max-width:640px) {
+ .qg-workspace-v3 .positions-page .position-summary-bar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .qg-workspace-v3 .positions-page .portfolio-insight-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .qg-workspace-v3 .positions-page .position-exit-button { min-height:44px; }
+}
+@media(max-width:360px) { .qg-workspace-v3 .positions-page :is(.position-summary-bar,.portfolio-insight-grid) { grid-template-columns:minmax(0,1fr); } }
+
+/* Strategy research workspace: separate signal quality from execution status. */
+.qg-workspace-v3 .strategy-signal-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:16px; align-items:start; }
+.qg-workspace-v3 .strategy-signal-card { background:#101925; border:1px solid #344459; border-radius:12px; padding:16px; min-width:0; box-shadow:none; }
+.qg-workspace-v3 .strategy-signal-card .form-panel-header { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; }
+.qg-workspace-v3 .strategy-signal-card .quality-banner { border:1px solid #46546a; border-radius:8px; padding:12px; margin-block:12px; }
+.qg-workspace-v3 .strategy-signal-card .signal-trade-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,110px),1fr)); gap:8px; font-variant-numeric:tabular-nums; }
+.qg-workspace-v3 .strategy-signal-card .signal-trade-grid > * { background:#151e2b; border:1px solid #303d50; border-radius:8px; padding:10px; min-width:0; overflow-wrap:anywhere; }
+.qg-workspace-v3 .strategy-signal-card .strategy-context { border-top:1px solid #344459; margin-top:12px; padding-top:12px; }
+.qg-workspace-v3 .strategy-signal-card .technical-details { border:1px solid #344459; border-radius:8px; padding:10px; margin-top:10px; }
+.qg-workspace-v3 .strategy-signal-card .technical-details summary { cursor:pointer; color:#c6d9eb; padding:8px 0; }
+.qg-workspace-v3 .strategy-signal-card .diagnostic-list { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+@media(max-width:640px) {
+ .qg-workspace-v3 .strategy-signal-grid { grid-template-columns:minmax(0,1fr); gap:12px; }
+ .qg-workspace-v3 .strategy-signal-card { padding:12px; }
+ .qg-workspace-v3 .strategy-signal-card .technical-details summary { min-height:44px; box-sizing:border-box; }
+}
+
+/* V4 mobile: keep safety evidence visible and avoid page-wide table overflow. */
+@media (max-width:760px) {
+ .qg-workspace-v3 .qg-header-actions { flex-wrap:wrap; justify-content:flex-start; row-gap:8px; }
+ .qg-workspace-v3 .qg-header-actions .qg-status-badge { min-height:36px; max-width:100%; overflow-wrap:anywhere; }
+ .qg-workspace-v3 .qg-header-actions .qg-header-button,
+ .qg-workspace-v3 .qg-header-search,
+ .qg-workspace-v3 .qg-menu-button { min-height:44px; min-width:44px; }
+ .qg-workspace-v3 .qg-mode-control button { min-height:44px; }
+ .qg-workspace-v3 .qg-sidebar .nav-link { min-height:44px; }
+ .qg-workspace-v3 .app-content { min-width:0; padding-bottom:calc(24px + env(safe-area-inset-bottom,0px)); }
+ .qg-workspace-v3 .dashboard-page { min-width:0; max-width:100%; }
+ .qg-workspace-v3 .table-wrap { max-width:100%; overflow-x:auto; }
+ .qg-workspace-v3 .section-header { flex-wrap:wrap; gap:10px; }
+ .qg-workspace-v3 .qg-sidebar.sidebar { max-width:calc(100vw - 32px); }
+ .qg-workspace-v3 .qg-safety-panel .metric-grid,
+ .qg-workspace-v3 .option-buyer-panel .metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+}
+@media (max-width:420px) {
+ .qg-workspace-v3 .qg-broker-status { display:flex; }
+ .qg-workspace-v3 .qg-header-actions { justify-content:flex-start; }
+}
+@media (max-width:360px) {
+ .qg-workspace-v3 .qg-safety-panel .metric-grid,
+ .qg-workspace-v3 .option-buyer-panel .metric-grid { grid-template-columns:minmax(0,1fr) !important; }
+}
+
+
+/* Mobile safety evidence must remain readable at narrow widths and zoom. */
+@media (max-width: 760px) {
+ .qg-workspace-v3 .qg-safety-panel { min-width:0; max-width:100%; box-sizing:border-box; }
+ .qg-workspace-v3 .qg-safety-panel :is(p,li,strong,small) { overflow-wrap:anywhere; }
+ .qg-workspace-v3 .qg-safety-panel summary { min-height:44px; box-sizing:border-box; }
+ .qg-workspace-v3 .qg-safety-panel button { min-height:44px; max-width:100%; white-space:normal; }
+ .qg-workspace-v3 .positions-page .position-exit-modal { max-height:85vh; max-height:85dvh; overscroll-behavior:contain; }
+ .qg-workspace-v3 .positions-page .position-exit-modal button { min-height:44px; max-width:100%; white-space:normal; }
+}

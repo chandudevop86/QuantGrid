@@ -124,19 +124,22 @@ class MarketDataService:
     def get_candles(self, symbol: str, interval: str, period: str = "1d", limit: int = 100, *, mode: str = "paper") -> dict[str, Any]:
         self._assert_provider_allowed(mode)
         limit = max(1, min(int(limit), 5000))
-        key = self._cache_key("candles", symbol.upper(), interval, period, str(limit))
+        minimum = min(limit, 30) if period in {"5d", "7d"} else 1
+        key = self._cache_key("candles-v2", mode, symbol.upper(), interval, period, str(limit))
         cached = self._cache_get(key)
-        if cached:
+        if cached and len(cached.get("candles", [])) >= minimum:
             observe_market_data_cache(self.provider.provider_name, "candles", True)
             return {**cached, "cache_status": "fresh"}
         observe_market_data_cache(self.provider.provider_name, "candles", False)
         try:
             candles = self.provider.get_candles(symbol, interval, period, limit)
+            if len(candles) < minimum:
+                raise MarketDataProviderError(f"Insufficient candle history: received {len(candles)}, required {minimum}.")
         except Exception:
             observe_market_data_error(self.provider.provider_name, "candles")
             if mode != "live":
                 stale = self._cache_get(key, allow_expired=True)
-                if stale and _candles_fresh(stale.get("candles", []), interval):
+                if stale and len(stale.get("candles", [])) >= minimum and _candles_fresh(stale.get("candles", []), interval):
                     return {**stale, "cache_status": "fresh"}
             raise
         if not candles:
