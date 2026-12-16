@@ -49,7 +49,7 @@ def dhan_market_feed_class() -> Any:
             self._running = False
             raise failure
 
-        async def connect(self):
+        def _require_current_credentials(self):
             current = dhan_credentials()
             if not current["client_id"] or not current["access_token"]:
                 self._reject_credentials("broker not configured")
@@ -57,6 +57,14 @@ def dhan_market_feed_class() -> Any:
                 self._reject_credentials("broker token expired")
             if (self.client_id, self.access_token) != (current["client_id"], current["access_token"]):
                 self._reject_credentials("broker credentials changed; recreate market feed")
+        async def connect(self):
+            self._require_current_credentials()
             return await super().connect()
+
+        async def get_instrument_data(self):
+            self._require_current_credentials()
+            tick = await super().get_instrument_data()
+            self._require_current_credentials()
+            return tick
 
     return DhanContext(credentials["client_id"], credentials["access_token"]), CredentialGuardedMarketFeed
