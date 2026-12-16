@@ -961,3 +961,214 @@ def test_dhan_provider_tick_receiving_cleanup(monkeypatch):
     with pytest.raises(dhan_provider.MarketDataProviderError, match="requires instruments"):
         provider.subscribe_ticks([])
     assert events == []
+
+
+def test_dhan_receiving_stops_after_credential_rotation(monkeypatch):
+    import asyncio
+    import pytest
+    from dhanhq import MarketFeed
+    from Backend.infrastructure.market_data import dhan_sdk
+
+    credentials = {
+        "client_id": "123",
+        "access_token": "first-token",
+    }
+    calls = []
+
+    monkeypatch.setattr(
+        dhan_sdk, "dhan_credentials",
+        lambda: dict(credentials)
+    )
+
+    async def connect(feed):
+        calls.append(feed.access_token)
+
+    async def sleep(seconds):
+        return None
+
+    monkeypatch.setattr(MarketFeed, "connect", connect)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+
+    context, factory = dhan_sdk.dhan_market_feed_class()
+    feed = factory(context, [], "v2")
+
+    async def receive_loop():
+        await feed.connect()
+        credentials["access_token"] = "rotated-token"
+        try:
+            await feed.connect()
+        except Exception:
+            pass
+
+    monkeypatch.setattr(feed, "_run_async", receive_loop)
+
+    try:
+        with pytest.raises(
+            dhan_sdk.DhanSdkUnavailable,
+            match="credentials changed"
+        ):
+            feed.run()
+
+        assert not feed._running
+        assert calls == ["first-token"]
+    finally:
+        feed.loop.close()
+        asyncio.set_event_loop(None)
+
+
+def test_dhan_provider_releases_owned_event_loop(monkeypatch):
+    import asyncio
+    import pytest
+    from Backend.infrastructure.market_data import dhan_provider
+
+    loops = []
+    state = {"fail": False}
+
+    class Feed:
+        Ticker = 15
+
+        def __init__(self, context, instruments, version):
+            self.loop = asyncio.new_event_loop()
+            loops.append(self.loop)
+
+        def run(self):
+            if state["fail"]:
+                raise RuntimeError("receive failed")
+
+        def close_connection(self):
+            assert not self.loop.is_closed()
+
+    provider = dhan_provider.DhanProvider()
+
+    monkeypatch.setattr(
+        provider, "_require_configured", lambda: None
+    )
+    monkeypatch.setattr(
+        provider, "resolve_instrument",
+        lambda symbol: {
+            "security_id": "13",
+            "exchange_segment": "IDX_I",
+        }
+    )
+    monkeypatch.setattr(
+        dhan_provider, "dhan_market_feed_class",
+        lambda: (object(), Feed)
+    )
+
+    provider.subscribe_ticks(["NIFTY"])
+    assert loops[-1].is_closed()
+
+    state["fail"] = True
+
+    with pytest.raises(RuntimeError, match="receive failed"):
+        provider.subscribe_ticks(["NIFTY"])
+
+    assert loops[-1].is_closed()
+
+
+def test_dhan_actual_sdk_loop_stops_on_stale_credentials(monkeypatch):
+    import asyncio
+    import pytest
+    from dhanhq import MarketFeed
+    from Backend.infrastructure.market_data import dhan_sdk
+
+    credentials = {
+        "client_id": "123",
+        "access_token": "first-token",
+    }
+    connections = []
+    sleeps = []
+
+    monkeypatch.setattr(
+        dhan_sdk, "dhan_credentials",
+        lambda: dict(credentials)
+    )
+
+    async def connect(feed):
+        connections.append(feed.access_token)
+        feed.ws = object()
+
+    async def receive(feed):
+        credentials["access_token"] = "rotated-token"
+        feed.ws = None
+        return {"tick": 1}
+
+    async def sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) > 3:
+            raise AssertionError("Unexpected reconnect loop")
+
+    monkeypatch.setattr(MarketFeed, "connect", connect)
+    monkeypatch.setattr(
+        MarketFeed, "get_instrument_data", receive
+    )
+    monkeypatch.setattr(
+        MarketFeed, "_is_ws_closed", lambda self: False
+    )
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+
+    context, factory = dhan_sdk.dhan_market_feed_class()
+    feed = factory(context, [], "v2")
+
+    try:
+        with pytest.raises(
+            dhan_sdk.DhanSdkUnavailable,
+            match="credentials changed"
+        ):
+            feed.run()
+
+        assert not feed._running
+        assert connections == ["first-token"]
+        assert len(sleeps) <= 2
+    finally:
+        feed.loop.close()
+        asyncio.set_event_loop(None)
+
+
+def test_dhan_provider_restores_previous_event_loop(monkeypatch):
+    import asyncio
+    from Backend.infrastructure.market_data import dhan_provider
+
+    previous = asyncio.new_event_loop()
+    asyncio.set_event_loop(previous)
+    owned = []
+
+    class Feed:
+        Ticker = 15
+
+        def __init__(self, context, instruments, version):
+            self.loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(self.loop)
+            owned.append(self.loop)
+
+        def run(self):
+            pass
+
+        def close_connection(self):
+            pass
+
+    provider = dhan_provider.DhanProvider()
+
+    monkeypatch.setattr(
+        provider, "_require_configured", lambda: None
+    )
+    monkeypatch.setattr(
+        provider, "resolve_instrument",
+        lambda symbol: {
+            "security_id": "13",
+            "exchange_segment": "IDX_I",
+        }
+    )
+    monkeypatch.setattr(
+        dhan_provider, "dhan_market_feed_class",
+        lambda: (object(), Feed)
+    )
+
+    try:
+        provider.subscribe_ticks(["NIFTY"])
+        assert owned[-1].is_closed()
+        assert asyncio.get_event_loop() is previous
+        assert not previous.is_closed()
+    finally:
+        previous.close()
+        asyncio.set_event_loop(None)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import os
@@ -361,6 +362,20 @@ class DhanProvider(EnvConfiguredProvider):
         if not instruments:
             raise MarketDataProviderError("Dhan tick subscription requires instruments.")
 
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            raise MarketDataProviderError(
+                "Blocking Dhan subscription requires a synchronous thread."
+            )
+
+        try:
+            previous_loop = asyncio.get_event_loop()
+        except RuntimeError:
+            previous_loop = None
+
         feed = market_feed(context, instruments, "v2")
         try:
             feed.run()
@@ -372,6 +387,13 @@ class DhanProvider(EnvConfiguredProvider):
             raise
         else:
             feed.close_connection()
+        finally:
+            loop = getattr(feed, "loop", None)
+            try:
+                if loop is not None and not loop.is_closed():
+                    loop.close()
+            finally:
+                asyncio.set_event_loop(previous_loop)
 
 
 # --- Helper Functions (Outside Class Block) ---
