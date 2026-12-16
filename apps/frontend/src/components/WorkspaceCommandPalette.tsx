@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSubscription } from "../context/SubscriptionContext";
 import { canAccessRoute, getCurrentRole, hasAuthToken } from "../roles";
@@ -27,18 +27,24 @@ const destinations: Destination[] = [
 export default function WorkspaceCommandPalette({ onClose }: Props) {
   const [query, setQuery] = useState("");
   const [highlighted, setHighlighted] = useState(0);
+  const selectedButton = useRef<HTMLButtonElement>(null);
   const { canAccess } = useSubscription();
   const navigate = useNavigate();
   const results = useMemo(() => {
     if (!hasAuthToken()) return [];
-    const normalized = query.trim().toLowerCase();
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     return destinations
       .filter((destination) => canAccessRoute(getCurrentRole(), destination.path))
       .filter((destination) => !destination.entitlement || canAccess(destination.entitlement))
-      .filter((destination) => !normalized || `${destination.label} ${destination.group} ${destination.path}`.toLowerCase().includes(normalized));
+      .filter(({ label, group, path }) => {
+        const searchable = `${label} ${group} ${path}`.toLowerCase();
+        return terms.every((term) => searchable.includes(term));
+      });
   }, [query, canAccess]);
 
-  useEffect(() => setHighlighted(0), [query]);
+  useEffect(() => {
+    selectedButton.current?.scrollIntoView?.({ block: "nearest" });
+  }, [highlighted, query]);
   const navigateTo = (path: string) => {
     onClose();
     navigate(path);
@@ -58,8 +64,14 @@ export default function WorkspaceCommandPalette({ onClose }: Props) {
           aria-label="Search allowed workspace pages"
           placeholder="Search markets, research, risk, positions…"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setHighlighted(0);
+          }}
           onKeyDown={(event) => {
+            if (!results.length) return;
+            if (event.ctrlKey && event.key === "Home") { event.preventDefault(); setHighlighted(0); }
+            if (event.ctrlKey && event.key === "End") { event.preventDefault(); setHighlighted(results.length - 1); }
             if (event.key === "ArrowDown") { event.preventDefault(); setHighlighted((value) => Math.min(results.length - 1, value + 1)); }
             if (event.key === "ArrowUp") { event.preventDefault(); setHighlighted((value) => Math.max(0, value - 1)); }
             if (event.key === "Enter" && results[highlighted]) { event.preventDefault(); navigateTo(results[highlighted].path); }
@@ -68,15 +80,16 @@ export default function WorkspaceCommandPalette({ onClose }: Props) {
         <div className="qg-command-results" aria-live="polite">
           {results.length ? results.map((item, index) => (
             <button type="button" key={item.path}
+              ref={index === highlighted ? selectedButton : null}
               className={index === highlighted ? "is-selected" : ""}
-              onMouseEnter={() => setHighlighted(index)}
+              onMouseMove={() => setHighlighted(index)}
               onClick={() => navigateTo(item.path)}>
               <span><strong>{item.label}</strong><small>{item.group}</small></span>
               <span aria-hidden="true">↗</span>
             </button>
           )) : <p>No accessible pages match your search.</p>}
         </div>
-        <footer>Use ↑ ↓ and Enter to navigate · Esc to close · Access follows your role and subscription.</footer>
+        <footer>↑ ↓ to navigate · Ctrl+Home/End for first/last · Enter to open · Esc to close</footer>
       </div>
     </div>
   );
