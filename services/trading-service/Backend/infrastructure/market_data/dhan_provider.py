@@ -422,9 +422,19 @@ class DhanProvider(EnvConfiguredProvider):
                                 "Dhan feed tasks did not terminate."
                             )
 
+                        shutdown = loop.create_task(loop.shutdown_asyncgens())
                         loop.run_until_complete(
-                            loop.shutdown_asyncgens()
+                            asyncio.wait({shutdown}, timeout=2)
                         )
+                        if not shutdown.done():
+                            shutdown.cancel()
+                            loop.run_until_complete(
+                                asyncio.wait({shutdown}, timeout=2)
+                            )
+                            raise MarketDataProviderError(
+                                "Dhan feed async generator shutdown timed out."
+                            )
+                        shutdown.result()
                     finally:
                         loop.close()
             except Exception:
