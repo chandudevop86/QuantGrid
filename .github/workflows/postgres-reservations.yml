@@ -41,4 +41,4 @@ jobs:
           PYTHONPATH: services/trading-service:.
           QUANTGRID_ENV: local
           QUANTGRID_AUTH_SECRET: ci-only-reservation-test-secret-not-for-production
-        run: python -m pytest -q -rs -o addopts='' services/tests/options/test_live_postgres_integration.py --strict-markers
+        run: python -m pytest -q -rs -o addopts='' services/tests/options/test_live_postgres_integration.py services/tests/test_strategy_registry_store.py::test_postgres_concurrent_registration_audit --strict-markers

@@ -51,7 +51,7 @@ def test_api_status_requires_healthy_application_response(monkeypatch):
         response = io.BytesIO(json.dumps(payload).encode())
         response.status = 200
         monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **k: response)
-        assert module.api_status() == {"name": "backend_api", "ok": expected}
+        assert module.api_status()["ok"] is expected
 
 
 def test_api_status_rejects_invalid_json(monkeypatch):
@@ -59,7 +59,7 @@ def test_api_status_rejects_invalid_json(monkeypatch):
     response = io.BytesIO(b"<html>frontend</html>")
     response.status = 200
     monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **k: response)
-    assert module.api_status() == {"name": "backend_api", "ok": False}
+    assert module.api_status() == {"name": "backend_api", "ok": False, "reason": "invalid_health_response"}
 
 
 def test_loopback_probe_supplies_https_proxy_header(monkeypatch):
@@ -173,3 +173,105 @@ def test_broker_readiness_network_failure(monkeypatch):
                         (_ for _ in ()).throw(OSError("offline")))
     assert module.broker_status() == {"name": "dhan_authentication", "ok": False,
                                       "reason": "broker_check_failed"}
+
+
+def test_master_probe_sanitizes_results(monkeypatch):
+    module = _load()
+    for code, payload, expected in [
+        (0, {"ok": True, "reason": "master_current"}, (True, "master_current")),
+        (1, {"ok": False, "reason": "master_stale"}, (False, "master_stale")),
+        (1, {"ok": False, "reason": "master_integrity_failed"}, (False, "master_integrity_failed")),
+        (1, {"ok": False, "reason": "private detail"}, (False, "master_check_failed")),
+        (0, {"ok": False, "reason": "master_stale"}, (False, "master_check_failed")),
+        (1, {"ok": True, "reason": "master_current"}, (False, "master_check_failed")),
+        (1, {"ok": False, "reason": []}, (False, "master_check_failed")),
+    ]:
+        def run(args, **kwargs):
+            assert args[-1] == "Backend.application.options.master_readiness"
+            assert kwargs["timeout"] == 15
+            assert set(kwargs["env"]) == {"PATH", "QUANTGRID_ENV"}
+            return Mock(returncode=code, stdout=json.dumps(dict(payload, name="trusted_option_master")))
+        monkeypatch.setattr(module.subprocess, "run", run)
+        result = module.master_status()
+        assert (result["ok"], result["reason"]) == expected
+
+
+def test_master_probe_timeout_and_invalid_output(monkeypatch):
+    module = _load()
+    def timeout(*args, **kwargs):
+        raise module.subprocess.TimeoutExpired(args[0], 15)
+    monkeypatch.setattr(module.subprocess, "run", timeout)
+    assert module.master_status()["reason"] == "master_check_failed"
+    for output in ("not json", "[]", "x" * 4097):
+        monkeypatch.setattr(module.subprocess, "run", lambda *a, **k: Mock(returncode=0, stdout=output))
+        assert module.master_status()["reason"] == "master_check_failed"
+
+
+def test_master_monitor_opt_in_and_notification_report(monkeypatch, capsys):
+    import sys
+    module = _load()
+    monkeypatch.delenv("QUANTGRID_AI_MONITOR_ENABLED", raising=False)
+    monkeypatch.delenv("QUANTGRID_MASTER_MONITOR_ENABLED", raising=False)
+    monkeypatch.setattr(module, "service_status", lambda name: dict(name=name, ok=True))
+    for name in ("api_status", "scanner_status", "option_recovery_status", "broker_status"):
+        monkeypatch.setattr(module, name, lambda name=name: dict(name=name, ok=True))
+    probe = Mock(return_value=dict(name="trusted_option_master", ok=False, reason="master_stale"))
+    monkeypatch.setattr(module, "master_status", probe)
+    telegram = Mock(return_value={"delivered": True})
+    monkeypatch.setitem(sys.modules, "watchdog_ai", Mock(telegram_status=telegram))
+    monkeypatch.setattr(module, "notify_status", lambda report: {})
+    assert module.main() == 0
+    probe.assert_not_called()
+    monkeypatch.setenv("QUANTGRID_MASTER_MONITOR_ENABLED", "true")
+    assert module.main() == 1
+    assert probe.call_count == 1
+    assert telegram.call_args.args[0]["checks"][-1]["reason"] == "master_stale"
+    probe.return_value = dict(name="trusted_option_master", ok=True, reason="master_current")
+    assert module.main() == 0
+    assert telegram.call_args.args[0]["healthy"] is True
+    capsys.readouterr()
+
+
+def test_api_status_reports_market_data_failure_without_leaking_payload(monkeypatch):
+    module = _load()
+    payload = {"status": "degraded", "services": {
+        "db": {"healthy": True},
+        "market_data": {"healthy": False, "message": "private detail"},
+        "private identifier": {"healthy": False},
+    }}
+    response = io.BytesIO(json.dumps(payload).encode())
+    response.status = 200
+    monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **k: response)
+    assert module.api_status() == {
+        "name": "backend_api", "ok": False,
+        "reason": "unhealthy_services:market_data,other",
+    }
+
+
+def test_api_status_distinguishes_connection_failure(monkeypatch):
+    module = _load()
+    def offline(*args, **kwargs):
+        raise OSError("private detail")
+    monkeypatch.setattr(module.urllib.request, "urlopen", offline)
+    assert module.api_status()["reason"] == "connection_failed"
+
+
+def test_watchdog_transport_timeouts_remain_unhealthy(monkeypatch):
+    module = _load()
+    for error in (TimeoutError(), module.urllib.error.URLError(TimeoutError())):
+        def fail(*args, **kwargs):
+            raise error
+        monkeypatch.setattr(module.urllib.request, "urlopen", fail)
+        for probe in (module.api_status, module.broker_status):
+            result = probe()
+            assert result["ok"] is False
+            assert result["reason"] == "api_timeout"
+
+
+def test_watchdog_connection_refusal_is_not_timeout(monkeypatch):
+    module = _load()
+    def fail(*args, **kwargs):
+        raise module.urllib.error.URLError(ConnectionRefusedError())
+    monkeypatch.setattr(module.urllib.request, "urlopen", fail)
+    assert module.api_status()["reason"] == "connection_failed"
+    assert module.broker_status()["reason"] == "broker_check_failed"

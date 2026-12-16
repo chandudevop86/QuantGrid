@@ -63,6 +63,10 @@ class DhanProvider:
             return pd.DataFrame()
 
 
+        required = {"timestamp", "open", "high", "low", "close"}
+        if not isinstance(data, dict) or not required.issubset(data):
+            raise ValueError("Incomplete Dhan candle response")
+
         df = pd.DataFrame(data)
 
 
@@ -73,8 +77,9 @@ class DhanProvider:
         # Dhan epoch -> UTC timezone aware datetime
         df["timestamp"] = (
             pd.to_datetime(
-                df["timestamp"],
+                pd.to_numeric(df["timestamp"], errors="coerce"),
                 unit="s",
+                errors="coerce",
                 utc=True,
             )
             .astype("datetime64[ns, UTC]")
@@ -91,23 +96,6 @@ class DhanProvider:
                 "15:30:00"
             )
         ]
-
-
-        # Sort + remove duplicates
-        df = (
-            df
-            .sort_values(
-                "timestamp"
-            )
-            .drop_duplicates(
-                subset=[
-                    "timestamp"
-                ]
-            )
-            .reset_index(
-                drop=True
-            )
-        )
 
 
         numeric_cols = [
@@ -140,7 +128,14 @@ class DhanProvider:
         )
 
 
+        prices = df[["open", "high", "low", "close"]]
+        df = df[(prices.gt(0) & prices.lt(float("inf"))).all(axis=1)]
+        df = df[(df["high"] >= df[["open", "close", "low"]].max(axis=1))
+                & (df["low"] <= df[["open", "close"]].min(axis=1))]
+
         if "volume" in df.columns:
+            volume = df["volume"].fillna(0)
+            df = df[volume.ge(0) & volume.lt(float("inf"))]
 
             df["volume"] = (
                 df["volume"]
@@ -151,6 +146,21 @@ class DhanProvider:
         else:
 
             df["volume"] = 0
+
+
+        # Sort + remove duplicates
+        df = (
+            df
+            .sort_values("timestamp", kind="stable")
+            .drop_duplicates(
+                subset=[
+                    "timestamp"
+                ]
+            )
+            .reset_index(
+                drop=True
+            )
+        )
 
 
         return df[

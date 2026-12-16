@@ -40,25 +40,36 @@ def service_status(name: str) -> dict:
 
 
 def api_status() -> dict:
+    failure = {"name": "backend_api", "ok": False}
     try:
         request = urllib.request.Request(HEALTH_URL, headers={"X-Forwarded-Proto": "https"})
         with urllib.request.urlopen(request, timeout=5) as response:
+            if response.status != 200:
+                return dict(failure, reason="http_error")
             data = json.load(response)
-            # Do not expose response contents: health may include credentials or identifiers.
-            healthy = (
-                response.status == 200
-                and isinstance(data, dict)
-                and data.get("status") == "ok"
-                and isinstance(data.get("services"), dict)
-                and bool(data["services"])
-                and all(
-                    isinstance(service, dict) and service.get("healthy") is True
-                    for service in data["services"].values()
-                )
-            )
-            return {"name": "backend_api", "ok": healthy}
-    except (OSError, ValueError, urllib.error.URLError):
-        return {"name": "backend_api", "ok": False}
+        if not isinstance(data, dict) or not isinstance(data.get("services"), dict) or not data["services"]:
+            return dict(failure, reason="invalid_health_response")
+        # Only fixed labels may leave the health probe; never expose response contents.
+        services = data["services"]
+        unhealthy = [name for name, service in services.items()
+                     if not isinstance(service, dict) or service.get("healthy") is not True]
+        if unhealthy:
+            allowed = {"db", "redis", "market_data", "strategy_engine", "websocket"}
+            labels = sorted({name if name in allowed else "other" for name in unhealthy})
+            return dict(failure, reason="unhealthy_services:" + ",".join(labels))
+        if data.get("status") != "ok":
+            return dict(failure, reason="application_unhealthy")
+        return {"name": "backend_api", "ok": True}
+    except urllib.error.HTTPError:
+        return dict(failure, reason="http_error")
+    except ValueError:
+        return dict(failure, reason="invalid_health_response")
+    except urllib.error.URLError as exc:
+        return dict(failure, reason="api_timeout" if isinstance(exc.reason, TimeoutError) else "connection_failed")
+    except TimeoutError:
+        return dict(failure, reason="api_timeout")
+    except OSError:
+        return dict(failure, reason="connection_failed")
 
 
 def broker_status() -> dict:
@@ -73,6 +84,12 @@ def broker_status() -> dict:
         reason = data.get("reason")
         return {"name": "dhan_authentication", "ok": ready,
                 "reason": "authenticated" if ready else reason if reason in allowed else "broker_unavailable"}
+    except urllib.error.HTTPError:
+        return {"name": "dhan_authentication", "ok": False, "reason": "broker_check_failed"}
+    except urllib.error.URLError as exc:
+        return {"name": "dhan_authentication", "ok": False, "reason": "api_timeout" if isinstance(exc.reason, TimeoutError) else "broker_check_failed"}
+    except TimeoutError:
+        return {"name": "dhan_authentication", "ok": False, "reason": "api_timeout"}
     except (OSError, ValueError, TypeError, AttributeError):
         return {"name": "dhan_authentication", "ok": False, "reason": "broker_check_failed"}
 
@@ -167,12 +184,55 @@ def option_recovery_status() -> dict:
         return {"name": "option_paper_recovery", "ok": True, "reason": "progress_not_available"}
 
 
+def master_status() -> dict:
+    failure = {"name": "trusted_option_master", "ok": False, "reason": "master_check_failed"}
+    try:
+        result = subprocess.run(
+            ["/root/venv/bin/python", "-m", "Backend.application.options.master_readiness"],
+            cwd="/root/QuantGrid/services/trading-service",
+            env={"PATH": "/usr/bin:/bin", "QUANTGRID_ENV": "production"},
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        if len(result.stdout) > 4096:
+            return failure
+        data = json.loads(result.stdout)
+        allowed = {"master_missing_or_unsafe", "master_stale", "master_integrity_failed", "master_invalid"}
+        if data.get("name") != failure["name"]:
+            return failure
+        if result.returncode == 0 and data.get("ok") is True and data.get("reason") == "master_current":
+            return dict(failure, ok=True, reason="master_current")
+        if result.returncode == 1 and data.get("ok") is False and data.get("reason") in allowed:
+            return dict(failure, reason=data["reason"])
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        pass
+    return failure
+
+
 def main() -> int:
     checks = [service_status(name) for name in SERVICES] + [api_status(), scanner_status(), option_recovery_status(), broker_status()]
+    if os.getenv("QUANTGRID_AI_MONITOR_ENABLED") == "true":
+        from watchdog_ai import ai_status
+        checks.append(ai_status())
+    if os.getenv("QUANTGRID_MASTER_MONITOR_ENABLED") == "true":
+        checks.append(master_status())
     report = {"timestamp_utc": datetime.now(timezone.utc).isoformat(),
               "healthy": all(x["ok"] for x in checks), "checks": checks,
               "mode": "read_only_no_broker_orders_no_auto_restart"}
+    if os.getenv("QUANTGRID_AI_MONITOR_ENABLED") == "true":
+        temporary = None
+        try:
+            fd, temporary = tempfile.mkstemp(dir="/var/lib/quantgrid")
+            with os.fdopen(fd, "w") as stream:
+                json.dump({"timestamp_utc": report["timestamp_utc"], "healthy": report["healthy"]}, stream)
+            os.replace(temporary, "/var/lib/quantgrid/ai-dashboard-status.json")
+        except OSError:
+            pass
+        finally:
+            if temporary:
+                Path(temporary).unlink(missing_ok=True)
     report["notification"] = notify_status(report)
+    from watchdog_ai import telegram_status
+    report["telegram"] = telegram_status(report)
     print(json.dumps(report, separators=(",", ":")))
     return 0 if report["healthy"] else 1
 
