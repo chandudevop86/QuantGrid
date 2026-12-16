@@ -376,24 +376,64 @@ class DhanProvider(EnvConfiguredProvider):
         except RuntimeError:
             previous_loop = None
 
-        feed = market_feed(context, instruments, "v2")
+        feed = None
         try:
-            feed.run()
-        except BaseException:
+            feed = market_feed(context, instruments, "v2")
             try:
+                feed.run()
+            except BaseException:
+                try:
+                    feed.close_connection()
+                except Exception:
+                    logger.warning("Dhan tick feed cleanup failed.")
+                raise
+            else:
                 feed.close_connection()
-            except Exception:
-                logger.warning("Dhan tick feed cleanup failed.")
-            raise
-        else:
-            feed.close_connection()
         finally:
-            loop = getattr(feed, "loop", None)
+            import sys
+
+            primary_failure = sys.exc_info()[0] is not None
             try:
-                if loop is not None and not loop.is_closed():
-                    loop.close()
+                loop = getattr(feed, "loop", None)
+
+                if feed is None:
+                    try:
+                        loop = asyncio.get_event_loop()
+                    except RuntimeError:
+                        loop = None
+
+                if (
+                    loop is not None
+                    and loop is not previous_loop
+                    and not loop.is_closed()
+                ):
+                    try:
+                        pending = asyncio.all_tasks(loop)
+                        for task in pending:
+                            task.cancel()
+
+                        if pending:
+                            loop.run_until_complete(
+                                asyncio.wait(pending, timeout=2)
+                            )
+
+                        if any(not task.done() for task in pending):
+                            raise MarketDataProviderError(
+                                "Dhan feed tasks did not terminate."
+                            )
+
+                        loop.run_until_complete(
+                            loop.shutdown_asyncgens()
+                        )
+                    finally:
+                        loop.close()
+            except Exception:
+                if not primary_failure:
+                    raise
+                logger.warning("Dhan event loop cleanup failed.")
             finally:
                 asyncio.set_event_loop(previous_loop)
+
 
 
 # --- Helper Functions (Outside Class Block) ---

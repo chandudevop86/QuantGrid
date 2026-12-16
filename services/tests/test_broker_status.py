@@ -1172,3 +1172,82 @@ def test_dhan_provider_restores_previous_event_loop(monkeypatch):
     finally:
         previous.close()
         asyncio.set_event_loop(None)
+
+
+def test_dhan_provider_final_lifecycle_cleanup(monkeypatch):
+    import asyncio
+    import pytest
+    from Backend.infrastructure.market_data import dhan_provider
+
+    previous = asyncio.new_event_loop()
+    asyncio.set_event_loop(previous)
+
+    state = {"constructor_failure": False}
+    owned = []
+    tasks = []
+    cancelled = []
+
+    async def background():
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            cancelled.append(True)
+
+    class Feed:
+        Ticker = 15
+
+        def __init__(self, context, instruments, version):
+            self.loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(self.loop)
+            owned.append(self.loop)
+
+            if state["constructor_failure"]:
+                raise RuntimeError("constructor failed")
+
+        def run(self):
+            task = self.loop.create_task(background())
+            tasks.append(task)
+            self.loop.run_until_complete(asyncio.sleep(0))
+
+        def close_connection(self):
+            pass
+
+    provider = dhan_provider.DhanProvider()
+
+    monkeypatch.setattr(
+        provider, "_require_configured", lambda: None
+    )
+    monkeypatch.setattr(
+        provider, "resolve_instrument",
+        lambda symbol: {
+            "security_id": "13",
+            "exchange_segment": "IDX_I",
+        }
+    )
+    monkeypatch.setattr(
+        dhan_provider, "dhan_market_feed_class",
+        lambda: (object(), Feed)
+    )
+
+    try:
+        provider.subscribe_ticks(["NIFTY"])
+
+        assert tasks[-1].cancelled()
+        assert cancelled == [True]
+        assert owned[-1].is_closed()
+        assert asyncio.get_event_loop() is previous
+
+        state["constructor_failure"] = True
+
+        with pytest.raises(
+            RuntimeError, match="constructor failed"
+        ):
+            provider.subscribe_ticks(["NIFTY"])
+
+        assert owned[-1].is_closed()
+        assert asyncio.get_event_loop() is previous
+        assert not previous.is_closed()
+
+    finally:
+        previous.close()
+        asyncio.set_event_loop(None)
