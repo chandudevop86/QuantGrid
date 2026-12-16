@@ -64,7 +64,7 @@ export default function OptionBuyer({ spot, rows, expiry, providerReady, refresh
   const ordered = useMemo(() => [...rows].filter(row => Number.isFinite(row.strike)).sort((a,b) => a.strike-b.strike), [rows]);
   const selected = ordered.find(row => row.strike === chosen) ?? ordered.reduce<OptionBuyerRow | null>((best, row) => !best || Math.abs(row.strike-spot) < Math.abs(best.strike-spot) ? row : best, null);
   const strike = selected?.strike ?? 0;
-  const verifiedPreview = preview?.strike === strike && preview?.side === side ? preview : null;
+  const verifiedPreview = preview?.strike === strike && preview?.side === side && !!expiry && preview?.expiry === expiry && Number.isInteger(preview?.lot_size) && preview.lot_size > 0 ? preview : null;
   const leg = side === "CE" ? selected?.ce : selected?.pe;
   const verifiedLeg = verifiedPreview ? {
     ...leg, security_id: verifiedPreview.security_id, quote_timestamp: verifiedPreview.quote_timestamp,
@@ -76,12 +76,12 @@ export default function OptionBuyer({ spot, rows, expiry, providerReady, refresh
   return <section className="dashboard-section option-buyer-panel" aria-label="NIFTY option buyer">
     <div className="section-header"><div><span className="page-eyebrow">Research / paper-only</span><h2>NIFTY Option Buyer</h2><p>Choose a contract and inspect risk. No broker order is sent from this panel.</p></div></div>
     <div className="option-buyer-direction" role="group" aria-label="Option direction">
-      <button className="option-buyer-side" type="button" aria-pressed={side==="CE"} disabled={submitBusy} onClick={()=>{setSide("CE");resetPreview();}}>Buy CE</button>{" "}
+      <button className="option-buyer-side" type="button" aria-pressed={side==="CE"} disabled={submitBusy || previewBusy} onClick={()=>{setSide("CE");resetPreview();}}>Buy CE</button>{" "}
       <button className="option-buyer-side" type="button" aria-pressed={side==="PE"} disabled={submitBusy} onClick={()=>{setSide("PE");resetPreview();}}>Buy PE</button>
     </div>
     <p>Spot: {Number.isFinite(spot) && spot>0 ? spot.toLocaleString("en-IN") : "Unavailable"} · Expiry: {expiry || "Unavailable"}</p>
     <div className="option-buyer-field"><label htmlFor="buyer-strike">Strike</label>
-    <select id="buyer-strike" value={strike || ""} disabled={submitBusy} onChange={event=>{setChosen(Number(event.target.value));resetPreview();}}>
+    <select id="buyer-strike" value={strike || ""} disabled={submitBusy || previewBusy} onChange={event=>{setChosen(Number(event.target.value));resetPreview();}}>
       {!selected && <option value="">No verified contracts</option>}
       {ordered.map(row=><option key={row.strike} value={row.strike}>{row.strike} · {classifyOption(spot,row.strike,side)}</option>)}
     </select></div>

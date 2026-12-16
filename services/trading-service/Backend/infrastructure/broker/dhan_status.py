@@ -67,7 +67,10 @@ def _jwt_expired(token: str) -> bool:
 
 
 def check_dhan_profile(timeout: float = 8.0) -> dict[str, Any]:
-    credentials = dhan_credentials()
+    return _check_dhan_profile(dhan_credentials(), timeout=timeout)
+
+
+def _check_dhan_profile(credentials: dict[str, str | None], *, timeout: float) -> dict[str, Any]:
     client_id = credentials["client_id"]
     access_token = credentials["access_token"]
     if not client_id:
@@ -114,23 +117,42 @@ def check_dhan_profile(timeout: float = 8.0) -> dict[str, Any]:
             connected=False,
             authenticated=False,
             error=error,
-            message=f"Dhan rejected the configured token with HTTP {exc.code}.",
+            message=("Dhan rejected the configured token." if error == "invalid_token"
+                     else f"Dhan profile API returned HTTP {exc.code}."),
             client_id=client_id,
         )
-    except TimeoutError as exc:
+    except TimeoutError:
         return _base_status(
             connected=False,
             authenticated=False,
             error="api_timeout",
-            message=f"Dhan profile API timed out: {exc}",
+            message="Dhan profile API timed out.",
             client_id=client_id,
         )
-    except (OSError, URLError, ValueError) as exc:
+    except URLError as exc:
+        timed_out = isinstance(exc.reason, TimeoutError)
+        return _base_status(
+            connected=False,
+            authenticated=False,
+            error="api_timeout" if timed_out else "api_unavailable",
+            message="Dhan profile API timed out." if timed_out else "Could not reach Dhan profile API.",
+            client_id=client_id,
+        )
+    except (OSError, ValueError):
         return _base_status(
             connected=False,
             authenticated=False,
             error="api_unavailable",
-            message=f"Could not reach Dhan profile API: {exc}",
+            message="Could not reach Dhan profile API.",
+            client_id=client_id,
+        )
+
+    if not isinstance(payload, dict) or payload.get("dhanClientId") != client_id:
+        return _base_status(
+            connected=False,
+            authenticated=False,
+            error="account_identity_unverified",
+            message="Dhan profile did not verify the configured account identity.",
             client_id=client_id,
         )
 
@@ -139,7 +161,7 @@ def check_dhan_profile(timeout: float = 8.0) -> dict[str, Any]:
         authenticated=True,
         error=None,
         message="Dhan credentials are valid. Execution remains paper-only unless live trading is explicitly enabled.",
-        client_id=str(payload.get("dhanClientId") or client_id or ""),
+        client_id=client_id,
     )
     status["account_name"] = payload.get("clientName")
     return status
@@ -154,9 +176,10 @@ def cached_dhan_profile(timeout: float = 3.0, max_age_seconds: float = 30.0) -> 
 
     with _PROFILE_CACHE_LOCK:
         cached = _PROFILE_CACHE["status"]
-        if _PROFILE_CACHE["key"] == cache_key and now < float(_PROFILE_CACHE["expires_at"]):
+        if (_PROFILE_CACHE["key"] == cache_key and now < float(_PROFILE_CACHE["expires_at"])
+                and not _jwt_expired(credentials["access_token"] or "")):
             return dict(cached)
-        status = check_dhan_profile(timeout=timeout)
+        status = _check_dhan_profile(credentials, timeout=timeout)
         _PROFILE_CACHE.update(
             key=cache_key,
             expires_at=now + max(0.0, float(max_age_seconds)),

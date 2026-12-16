@@ -4,6 +4,7 @@ Caller supplies an authenticated server-side SDK client; never accept client
 snapshots. This module never places, modifies or cancels orders.
 """
 from datetime import datetime, timezone
+from time import monotonic
 
 from .live_broker_reconciliation import can_release_live_reservation
 
@@ -21,7 +22,7 @@ def _rows(response):
     return rows
 
 
-def verify_dhan_nonfill(*, sdk_client, order_id, security_id, now=None):
+def verify_dhan_nonfill(*, sdk_client, order_id, security_id, now=None, verify_order_response=None):
     """Read broker order book and positions, returning a conservative decision.
 
     Both broker reads must succeed. Missing order IDs, unknown fields, or
@@ -30,8 +31,13 @@ def verify_dhan_nonfill(*, sdk_client, order_id, security_id, now=None):
     if (not isinstance(order_id, str) or not order_id.strip()
             or not isinstance(security_id, str) or not security_id.isdigit()):
         raise BrokerReconciliationUnavailable("invalid broker identifiers")
+    started = monotonic()
+    fetched_at = datetime.now(timezone.utc).isoformat()
     try:
-        orders = _rows(sdk_client.get_order_list())
+        response = sdk_client.get_order_list()
+        if verify_order_response is not None:
+            verify_order_response(response)
+        orders = _rows(response)
         positions = _rows(sdk_client.get_positions())
     except Exception as exc:
         raise BrokerReconciliationUnavailable("broker order/position fetch failed") from exc
@@ -41,8 +47,12 @@ def verify_dhan_nonfill(*, sdk_client, order_id, security_id, now=None):
     order = matching[0]
     try:
         filled = order.get("filledQty")
-        if type(filled) is not int:
+        if type(filled) is not int or filled < 0:
             raise ValueError("filled quantity not verified")
+        # Do not authorize release using an unverified alternate schema.
+        if "filled_qty" in order and (type(order["filled_qty"]) is not int
+                                      or order["filled_qty"] != filled):
+            raise ValueError("conflicting filled quantity fields")
         normalized_order = {
             "order_id": str(order["orderId"]),
             "security_id": str(order["securityId"]),
@@ -61,7 +71,8 @@ def verify_dhan_nonfill(*, sdk_client, order_id, security_id, now=None):
             })
     except (KeyError, TypeError, ValueError) as exc:
         raise BrokerReconciliationUnavailable("broker schema unverified") from exc
-    fetched_at = datetime.now(timezone.utc).isoformat()
+    if monotonic() - started > 15:
+        raise BrokerReconciliationUnavailable("broker evidence acquisition exceeded freshness window")
     return {
         "release_eligible": can_release_live_reservation(
             expected_order_id=order_id, expected_security_id=security_id,

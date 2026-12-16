@@ -1,0 +1,43 @@
+name: AI readiness validation
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ai_readiness_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres -d ai_readiness_ci" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install 'redis>=5,<7' 'fastapi>=0.115,<1' 'psycopg[binary]>=3.2,<4'
+      - working-directory: services/ai-agent-service
+        run: python -m unittest discover -s tests -p test_readiness_cli.py
+      - working-directory: services/ai-agent-service
+        env:
+          QUANTGRID_AI_RATE_REDIS_URL: redis://127.0.0.1:6379/0
+        run: python -c 'from readiness_cli import redis_ready; assert redis_ready()'
+      - working-directory: services/ai-agent-service
+        env:
+          QUANTGRID_AI_ISOLATED_REDIS_TEST: "true"
+        run: python -m unittest discover -s tests -p test_redis_lease_integration.py
+      - working-directory: services/ai-agent-service
+        env:
+          QUANTGRID_AI_ISOLATED_PG_TEST: "true"
+        run: python -m unittest discover -s tests -p test_postgres_readiness_integration.py

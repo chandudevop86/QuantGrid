@@ -431,6 +431,8 @@ def create_app():
 
     from Backend.presentation.api.subscriptions_api import router as subscriptions_router
     app.include_router(subscriptions_router)
+    from Backend.presentation.api.ai_research import router as ai_research_router
+    app.include_router(ai_research_router)
 
     return app
 
