@@ -78,7 +78,7 @@ def _generate_paper_trades(signals: list[StrategySignal]) -> list[dict[str, Any]
             constraints,
             requested_quantity(signal),
         )
-        saved_trade = create_paper_trade(
+        saved = create_paper_trade(
             {
                 "strategy": signal.strategy_name,
                 "symbol": signal.symbol,
@@ -99,7 +99,7 @@ def _generate_paper_trades(signals: list[StrategySignal]) -> list[dict[str, Any]
             "status": "paper_simulated",
             "source": "auto_signal",
             "order": _serialize_order(order),
-            "paper_trade_id": saved_trade["id"],
+            "paper_trade_id": saved["id"],
         })
     return trades
 
@@ -217,11 +217,17 @@ def run_live_analysis(payload: LiveAnalysisPayload) -> dict[str, Any]:
     )
     if option_paper_pilot and auto_trade_blocked_reason is None:
         option_candidate = _paper_option_candidate(signals)
-    auto_trades = (
-        _generate_paper_trades(signals)
-        if payload.auto_trade and auto_trade_blocked_reason is None and not option_paper_pilot
-        else []
-    )
+    auto_trades = []
+    if payload.auto_trade and auto_trade_blocked_reason is None and not option_paper_pilot:
+        if payload.symbol.upper() == "NIFTY":
+            from Backend.application.options.auto_paper_execution import execute_option_paper
+
+            auto_trades = [execute_option_paper(
+                signal, capital=payload.capital, risk_pct=payload.risk_pct,
+                rr_ratio=payload.rr_ratio,
+            ) for signal in signals]
+        else:
+            auto_trades = _generate_paper_trades(signals)
     if option_paper_pilot and auto_trade_blocked_reason is None:
         auto_trade_blocked_reason = "NIFTY_OPTION_CANDIDATE_ONLY_NO_EXECUTION"
     logger.info(
@@ -326,4 +332,3 @@ def run_worker_loop(poll_interval: float = 1.0) -> None:
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     run_worker_loop()
-

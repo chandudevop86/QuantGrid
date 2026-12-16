@@ -78,4 +78,3 @@ def test_auto_paper_diagnostics_count_rejections_separately(monkeypatch, caplog)
     assert result is analysis
     assert "persisted_paper_trades=0 no_trade=1" in caplog.text
     assert "quantity_below_one_lot" in caplog.text
-
