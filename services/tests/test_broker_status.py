@@ -1251,3 +1251,59 @@ def test_dhan_provider_final_lifecycle_cleanup(monkeypatch):
     finally:
         previous.close()
         asyncio.set_event_loop(None)
+
+
+def test_dhan_provider_generator_shutdown_timeout(monkeypatch):
+    import asyncio
+    import pytest
+    from Backend.infrastructure.market_data import dhan_provider
+
+    owned = []
+    cancelled = []
+    previous = asyncio.new_event_loop()
+    asyncio.set_event_loop(previous)
+    original_wait = asyncio.wait
+
+    async def immediate_wait(tasks, *, timeout):
+        assert timeout == 2
+        return await original_wait(tasks, timeout=0)
+
+    async def shutdown():
+        try:
+            await asyncio.Future()
+        finally:
+            cancelled.append(True)
+
+    class Feed:
+        Ticker = 15
+
+        def __init__(self, context, instruments, version):
+            self.loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(self.loop)
+            owned.append(self.loop)
+            monkeypatch.setattr(self.loop, "shutdown_asyncgens", shutdown)
+
+        def run(self):
+            pass
+
+        def close_connection(self):
+            pass
+
+    provider = dhan_provider.DhanProvider()
+    monkeypatch.setattr(provider, "_require_configured", lambda: None)
+    monkeypatch.setattr(provider, "resolve_instrument", lambda symbol: {
+        "security_id": "13", "exchange_segment": "IDX_I",
+    })
+    monkeypatch.setattr(dhan_provider, "dhan_market_feed_class", lambda: (object(), Feed))
+    monkeypatch.setattr(asyncio, "wait", immediate_wait)
+
+    try:
+        with pytest.raises(dhan_provider.MarketDataProviderError, match="shutdown timed out"):
+            provider.subscribe_ticks(["NIFTY"])
+        assert cancelled == [True]
+        assert owned[-1].is_closed()
+        assert asyncio.get_event_loop() is previous
+        assert not previous.is_closed()
+    finally:
+        previous.close()
+        asyncio.set_event_loop(None)
