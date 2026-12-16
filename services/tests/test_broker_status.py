@@ -1307,3 +1307,33 @@ def test_dhan_provider_generator_shutdown_timeout(monkeypatch):
     finally:
         previous.close()
         asyncio.set_event_loop(None)
+
+
+def test_dhan_active_receive_rejects_rotated_credentials(monkeypatch):
+    import asyncio
+    import pytest
+    from dhanhq import MarketFeed
+    from Backend.infrastructure.market_data import dhan_sdk
+
+    credentials = {"client_id": "123", "access_token": "first-token"}
+    calls = []
+    monkeypatch.setattr(dhan_sdk, "dhan_credentials", lambda: dict(credentials))
+
+    async def receive(feed):
+        calls.append(True)
+        credentials["access_token"] = "rotated-token"
+        return {"tick": 1}
+
+    monkeypatch.setattr(MarketFeed, "get_instrument_data", receive)
+    context, factory = dhan_sdk.dhan_market_feed_class()
+    feed = factory(context, [], "v2")
+    try:
+        with pytest.raises(dhan_sdk.DhanSdkUnavailable, match="credentials changed"):
+            feed.loop.run_until_complete(feed.get_instrument_data())
+        assert not feed._running
+        with pytest.raises(dhan_sdk.DhanSdkUnavailable, match="credentials changed"):
+            feed.loop.run_until_complete(feed.get_instrument_data())
+        assert calls == [True]
+    finally:
+        feed.loop.close()
+        asyncio.set_event_loop(None)
