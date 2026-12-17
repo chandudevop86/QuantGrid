@@ -13,4 +13,4 @@ prometheus_client
 pytest
 pytest-asyncio==1.4.0
 httpx2==2.14.0
-dhanhq>=2.2.0,<3
+dhanhq==2.2.0
