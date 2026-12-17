@@ -126,6 +126,6 @@ def apply_ingestion_outcome(readiness: dict, symbol: str, interval: str) -> dict
     if isinstance(outcome, dict) and outcome.get("healthy") is False:
         return readiness | {"healthy": False, "execution_fresh": False, "reason": "provider_ingestion_failed"}
     if not isinstance(outcome, dict) or outcome.get("healthy") is not True:
-        if readiness.get("market_live") or readiness.get("execution_fresh") or readiness.get("reason") == "opening_bar_pending":
+        if readiness.get("market_live") or readiness.get("execution_fresh") or readiness.get("reason") in {"opening_bar_pending", "closing_bar_pending"}:
             return readiness | {"healthy": False, "execution_fresh": False, "reason": "provider_ingestion_unverified"}
     return readiness
