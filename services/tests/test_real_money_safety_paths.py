@@ -77,6 +77,13 @@ def _fresh_worker_readiness(monkeypatch):
         "stored_market_data_readiness",
         lambda latest: {"healthy": True, "execution_fresh": True, "market_live": True, "market_status": "LIVE MARKET"},
     )
+    # Tests that model a fresh candle also need a verified ingestion lease.
+    get_json = broker_api.redis_service.get_json
+    monkeypatch.setattr(
+        broker_api.redis_service,
+        "get_json",
+        lambda key: {"healthy": True} if key == "quantgrid:ingestion:outcome:v2:NIFTY:1m" else get_json(key),
+    )
     monkeypatch.setattr(
         broker_api,
         "_worker_readiness",
@@ -1135,3 +1142,60 @@ def test_trading_readiness_blocks_healthy_opening_pending(monkeypatch):
     assert "market_data_execution_fresh" in result["live"]["blockers"]
     assert result["live"]["market_data"]["reason"] == "opening_bar_pending"
 
+@pytest.mark.parametrize(
+    ("outcome", "execution_fresh", "reason"),
+    [
+        ({"healthy": False}, False, "provider_ingestion_failed"),
+        (None, False, "provider_ingestion_unverified"),
+        ({"healthy": "true"}, False, "provider_ingestion_unverified"),
+        ({"healthy": True}, True, "live_feed_fresh"),
+    ],
+)
+def test_trading_readiness_requires_verified_ingestion_lease(monkeypatch, outcome, execution_fresh, reason):
+    from Backend.presentation.api import broker_api
+
+    class Capabilities:
+        broker_native_protective_stop = True
+        live_execution_ready = True
+
+    monkeypatch.setattr(broker_api, "broker_circuit_status", lambda: {"active": False})
+    monkeypatch.setattr(
+        broker_api,
+        "reconciliation_status",
+        lambda: {"last_run_at": "2026-12-17T09:00:00+00:00", "needs_review": 0, "errors": []},
+    )
+    monkeypatch.setattr(
+        broker_api,
+        "_operational_readiness",
+        lambda: {
+            "database": {"healthy": True},
+            "redis": {"healthy": True},
+            "schema": {"current": True},
+            "kill_switch": {"healthy": True},
+            "job_queue": {"healthy": True},
+        },
+    )
+    monkeypatch.setattr(
+        broker_api, "stored_market_data_readiness",
+        lambda latest: {"healthy": True, "execution_fresh": True, "market_live": True,
+                        "reason": "live_feed_fresh"},
+    )
+
+    def get_outcome(key):
+        assert key == "quantgrid:ingestion:outcome:v2:NIFTY:1m"
+        return outcome
+
+    monkeypatch.setattr(broker_api.redis_service, "get_json", get_outcome)
+    monkeypatch.setattr("Backend.infrastructure.broker.registry.create_broker_adapter", lambda provider: object())
+    monkeypatch.setattr(broker_api, "broker_capabilities", lambda client: Capabilities())
+    monkeypatch.setenv("QUANTGRID_ALLOW_APP_MANAGED_STOPS", "false")
+
+    result = broker_api._trading_readiness(_live_settings(
+        live_trading_enabled=False, live_money_approved=False, broker_live_enabled=False,
+    ))
+    assert result["live"]["technical_checks"]["market_data_execution_fresh"] is execution_fresh
+    assert result["live"]["technical_ready"] is execution_fresh
+    assert result["live"]["market_data"]["reason"] == reason
+    assert ("market_data_execution_fresh" in result["live"]["blockers"]) is not execution_fresh
+    assert result["live"]["real_money_enabled"] is False
+    assert result["paper"]["available"] is True
