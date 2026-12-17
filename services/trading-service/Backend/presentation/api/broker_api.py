@@ -435,8 +435,12 @@ def broker_status(_role: str = Depends(require_roles("admin", "developer", "trad
         settings = reload_settings()
     provider = settings.broker_provider or "none"
 
-    if provider == Provider.DHAN:
+    # Discover file-only Dhan installations for status checks without changing
+    # execution settings or overriding another configured provider.
+    shared = bool(os.getenv("QUANTGRID_DHAN_SHARED_ENV_FILE"))
+    if provider == Provider.DHAN or (shared and not env_provider and not settings.broker_provider):
         status = cached_dhan_profile()
+        status["shared_credentials"] = shared
     elif provider == "none":
         status = {
             "provider": "none",
@@ -579,6 +583,7 @@ def dhan_login(payload: DhanLoginRequest, _role: str = Depends(require_roles("ad
             _write_env_values(Path(shared) if shared else _env_file_path(), values)
         os.environ.update(values)
         settings = reload_settings()
+    status["shared_credentials"] = bool(shared)
     status["saved"] = bool(payload.persist)
     status["live_trading_enabled"] = settings.live_trading_enabled
     status["broker_live_enabled"] = settings.broker_live_enabled

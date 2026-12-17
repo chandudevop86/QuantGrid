@@ -675,3 +675,42 @@ assert dhan_credentials() == {"client_id": None, "access_token": None}
     path.unlink()
     subprocess.run([sys.executable, "-c", fail_closed_code],
                    cwd=service_root, env=child_env, check=True, timeout=15)
+
+
+def test_file_only_status_tracks_rotation_without_exposing_secrets(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / "shared.env"
+    monkeypatch.setenv("QUANTGRID_DHAN_SHARED_ENV_FILE", str(path))
+    monkeypatch.delenv("QUANTGRID_BROKER_PROVIDER", raising=False)
+    settings = replace(broker_api.get_settings(), broker_provider=None, broker_configured=False)
+    monkeypatch.setattr(broker_api, "get_settings", lambda: settings)
+    calls = []
+    monkeypatch.setattr(dhan_status, "urlopen", lambda *a, **kw: calls.append(True) or _FakeResponse())
+
+    def publish(token):
+        broker_api._write_env_values(path, {
+            "QUANTGRID_BROKER_CLIENT_ID": "1234567890",
+            "QUANTGRID_BROKER_ACCESS_TOKEN": token,
+        })
+        result = broker_status()
+        assert result["shared_credentials"] is True
+        assert result["real_money_orders_enabled"] is False
+        for secret in (token, "1234567890", str(path)):
+            assert secret not in json.dumps(result)
+        return result
+
+    assert broker_status()["connected"] is False
+    assert publish("synthetic-first")["connected"]
+    expired = base64.urlsafe_b64encode(b'{"exp":1}').decode().rstrip("=")
+    assert publish(f"test.{expired}.test")["error"] == "token_expired"
+    assert publish("synthetic-second")["connected"]
+    assert len(calls) == 2
+    path.unlink()
+    assert broker_status()["connected"] is False
+
+    other = replace(settings, broker_provider="zerodha")
+    monkeypatch.setenv("QUANTGRID_BROKER_PROVIDER", "zerodha")
+    monkeypatch.setattr(broker_api, "get_settings", lambda: other)
+    assert broker_status()["provider"] == "zerodha"
