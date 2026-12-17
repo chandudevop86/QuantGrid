@@ -91,11 +91,26 @@ def _sign(payload: str) -> str:
     return _b64encode(digest)
 
 
+def _password_session_version(user: User) -> str:
+    # Bind the bearer token to the current password hash without disclosing
+    # that hash. Reset/change of password invalidates every previous token.
+    return _sign(f"password-session:{user.id}:{user.password_hash}")
+
+
+def require_current_token_version(claims: dict[str, Any], user: User) -> None:
+    import hmac
+
+    version = claims.get("pv")
+    if not isinstance(version, str) or not hmac.compare_digest(version, _password_session_version(user)):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
+
+
 def create_token(user: User) -> tuple[str, int]:
     expires_at = int(time.time()) + TOKEN_TTL_SECONDS
     payload = _b64encode(
         json.dumps(
-            {"sub": user.username, "uid": user.id, "role": user.role, "exp": expires_at},
+            {"sub": user.username, "uid": user.id, "role": user.role, "exp": expires_at,
+             "pv": _password_session_version(user)},
             separators=(",", ":"),
         ).encode("utf-8")
     )
@@ -165,6 +180,7 @@ def current_user(
         user = db.get(User, int(claims["uid"]))
         if user is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User no longer exists")
+        require_current_token_version(claims, user)
         # All User columns are scalar; detached state is safe for role and
         # subscription checks, without retaining an open database transaction.
         db.expunge(user)

@@ -164,3 +164,54 @@ def test_viewer_cannot_submit_execution_order(app_client):
 
     assert response.status_code == 403
     assert response.json()["detail"] == "User lacks trade_execute permission."
+
+
+def test_password_reset_revokes_existing_bearer_token(app_client):
+    admin = make_admin_headers(app_client)
+    created = app_client.post("/admin/users/create", headers=admin, json={
+        "username": "revocation-viewer", "password": "OldViewerPass1!", "role": "viewer",
+    })
+    assert created.status_code == 200, created.text
+    user_id = created.json()["id"]
+    login = app_client.post("/auth/login", json={
+        "username": "revocation-viewer", "password": "OldViewerPass1!",
+    })
+    assert login.status_code == 200
+    old_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert app_client.get("/dashboard/summary", headers=old_headers).status_code == 200
+
+    reset = app_client.post(f"/admin/users/{user_id}/reset-password", headers=admin,
+                            json={"password": "NewViewerPass1!"})
+    assert reset.status_code == 200, reset.text
+    assert app_client.get("/dashboard/summary", headers=old_headers).status_code == 401
+
+    fresh = app_client.post("/auth/login", json={
+        "username": "revocation-viewer", "password": "NewViewerPass1!",
+    })
+    assert fresh.status_code == 200
+    new_headers = {"Authorization": f"Bearer {fresh.json()['access_token']}"}
+    assert app_client.get("/dashboard/summary", headers=new_headers).status_code == 200
+
+
+def test_websocket_revalidates_token_after_handshake(app_client, monkeypatch):
+    from fastapi import HTTPException
+    from Backend.presentation.api import main
+
+    login = app_client.post("/auth/login", json={"username": "admin", "password": TEST_ADMIN_PASSWORD})
+    assert login.status_code == 200
+    token = login.json()["access_token"]
+    verify = main.verify_token
+    calls = []
+
+    def expires_after_handshake(value):
+        calls.append(value)
+        if len(calls) > 1:
+            raise HTTPException(status_code=401, detail="Token expired")
+        return verify(value)
+
+    monkeypatch.setattr(main, "verify_token", expires_after_handshake)
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with app_client.websocket_connect("/ws", subprotocols=["quantgrid", token]) as websocket:
+            websocket.receive_json()
+    assert exc.value.code == 4401
+    assert len(calls) > 1

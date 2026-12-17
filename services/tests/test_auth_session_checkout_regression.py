@@ -10,7 +10,7 @@ def test_current_user_releases_auth_transaction_before_return(monkeypatch):
     from Backend.presentation.api import auth
 
     events = []
-    user = SimpleNamespace(id=42, username="reader", role="viewer")
+    user = SimpleNamespace(id=42, username="reader", role="viewer", password_hash="test-password-hash")
     class FakeSession:
         def __enter__(self):
             events.append("open")
@@ -26,7 +26,7 @@ def test_current_user_releases_auth_transaction_before_return(monkeypatch):
         def __exit__(self, exc_type, exc_value, traceback):
             events.append("closed")
     monkeypatch.setattr(auth, "SessionLocal", lambda: FakeSession())
-    monkeypatch.setattr(auth, "verify_token", lambda _: {"uid": 42})
+    monkeypatch.setattr(auth, "verify_token", lambda _: {"uid": 42, "pv": auth._password_session_version(user)})
     result = auth.current_user(authorization="Bearer valid")
     assert result is user
     assert events == ["open", "lookup", "detach", "closed"]

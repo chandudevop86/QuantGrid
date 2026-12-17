@@ -5,7 +5,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Request, WebSocket
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
@@ -25,7 +25,7 @@ from Backend.application.position_store import init_position_store
 from Backend.application.kill_switch import init_kill_switch_store
 from Backend.application.investment_research_service import init_investment_research_store
 from Backend.logging_config import configure_logging
-from Backend.presentation.api.auth import init_auth_store, seed_bootstrap_users, verify_token
+from Backend.presentation.api.auth import current_user, init_auth_store, require_current_token_version, seed_bootstrap_users, verify_token
 from Backend.domain.security.models import User
 from Backend.presentation.api.metrics import prometheus_metrics_response
 from Backend.presentation.api.websocket_manager import manager
@@ -314,6 +314,7 @@ def create_app():
                     logger.warning("websocket_rejected_invalid_user")
                     await websocket.close(code=4401, reason="Invalid user")
                     return
+                require_current_token_version(claims, user)
                 websocket_user_id = user.id
         except Exception:
             logger.warning("websocket_rejected_invalid_token")
@@ -325,6 +326,8 @@ def create_app():
         try:
             while True:
                 try:
+                    # Expiry is enforced even while the client is sending frames.
+                    verify_token(token)
                     await asyncio.wait_for(
                         websocket.receive_text(),
                         timeout=5
@@ -335,10 +338,14 @@ def create_app():
                         manager.disconnect(websocket)
                         break
 
+                    # Recheck the database-backed session before computing
+                    # dashboard data and again before delivering it.
+                    await run_in_threadpool(current_user, f"Bearer {token}")
                     payload = await run_in_threadpool(
                         _websocket_dashboard_payload,
                         websocket_user_id
                     )
+                    await run_in_threadpool(current_user, f"Bearer {token}")
 
                     if websocket.client_state == WebSocketState.CONNECTED:
                         await websocket.send_json(
@@ -348,6 +355,12 @@ def create_app():
                             }
                         )
 
+        except HTTPException as exc:
+            try:
+                await websocket.close(code=4401 if exc.status_code == 401 else 4403,
+                                      reason="Session no longer authorized")
+            finally:
+                manager.disconnect(websocket)
         except WebSocketDisconnect:
             manager.disconnect(websocket)
 
