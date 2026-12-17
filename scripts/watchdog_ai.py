@@ -68,9 +68,23 @@ def telegram_status(report, *, state_dir=STATE):
                 previous = json.loads(state.read_text())
             except (OSError, ValueError):
                 previous = None
-            if previous == signature or (previous is None and not failures):
+            if not isinstance(previous, dict) or previous.get("chat") != chat:
+                previous = {}
+            prior_failures = previous.get("failures", [])
+            if not isinstance(prior_failures, list):
+                prior_failures = []
+            prior_names = {line.partition(": ")[0] for line in prior_failures if isinstance(line, str)}
+            failing = {str(c["name"])[:80] for c in report["checks"] if not c["ok"]}
+            skipped = {"outside_market_hours", "worker_startup_grace", "progress_not_available"}
+            healthy = {str(c["name"])[:80] for c in report["checks"]
+                       if c["ok"] is True and c.get("reason") not in skipped}
+            lines = failures.copy()
+            for name in sorted(prior_names - failing):
+                status = "Recovered" if name in healthy else "No longer reported"
+                lines.append(f"{status}: {name}")
+            if previous == signature or not lines:
                 return {"configured": True, "delivered": False, "reason": "no_transition"}
-            message = "QuantGrid watchdog: " + ("\n".join(failures) if failures else "Recovered")
+            message = "QuantGrid watchdog: " + "\n".join(lines)
             request = urllib.request.Request(
                 "https://api.telegram.org/bot" + token + "/sendMessage",
                 data=json.dumps({"chat_id": chat, "text": message[:3500]}).encode(),

@@ -29,7 +29,7 @@ class TelegramTransitionTests(unittest.TestCase):
         self.response.read.return_value = b'{"ok":true}'
         self.failure = {"checks": [{"name": "dhan_authentication",
                                     "ok": False, "reason": "token_expired"}]}
-        self.healthy = {"checks": []}
+        self.healthy = {"checks": [{"name": "dhan_authentication", "ok": True}]}
 
     def notify(self, report):
         return watchdog_ai.telegram_status(report, state_dir=self.state)
@@ -42,7 +42,7 @@ class TelegramTransitionTests(unittest.TestCase):
         importlib.reload(watchdog_ai)
         self.assertEqual(self.notify(self.failure)["reason"], "no_transition")
         self.assertTrue(self.notify(self.healthy)["delivered"])
-        self.assertIn("Recovered", json.loads(self.send.call_args.args[0].data)["text"])
+        self.assertIn("Recovered: dhan_authentication", json.loads(self.send.call_args.args[0].data)["text"])
         self.assertEqual(self.notify(self.healthy)["reason"], "no_transition")
         self.assertEqual(self.send.call_count, 2)
 
@@ -68,3 +68,35 @@ class TelegramTransitionTests(unittest.TestCase):
         self.assertTrue(self.notify(report)["delivered"])
         self.assertEqual(self.notify(report)["reason"], "no_transition")
         self.assertEqual(self.send.call_count, 2)
+
+    def test_partial_recovery_and_changed_reason(self):
+        self.notify(self.failure)
+        timeout = {"name": "dhan_authentication", "ok": False, "reason": "api_timeout"}
+        self.notify({"checks": [timeout]})
+        self.assertNotIn("Recovered", json.loads(self.send.call_args.args[0].data)["text"])
+        scanner = {"name": "auto_paper_scanner", "ok": False, "reason": "scan_failed"}
+        self.notify({"checks": [*self.healthy["checks"], scanner]})
+        text = json.loads(self.send.call_args.args[0].data)["text"]
+        self.assertIn("Recovered: dhan_authentication", text)
+        self.assertIn("auto_paper_scanner: scan_failed", text)
+
+    def test_missing_check_is_not_recovery(self):
+        self.notify(self.failure)
+        self.notify({"checks": []})
+        text = json.loads(self.send.call_args.args[0].data)["text"]
+        self.assertNotIn("Recovered", text)
+        self.assertIn("No longer reported: dhan_authentication", text)
+
+    def test_new_chat_has_no_prior_incident(self):
+        self.notify(self.failure)
+        with patch.dict(os.environ, {"QUANTGRID_TELEGRAM_CHAT_ID": "456"}):
+            self.assertEqual(self.notify(self.healthy)["reason"], "no_transition")
+            self.assertTrue(self.notify(self.failure)["delivered"])
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_market_close_is_not_a_successful_scan(self):
+        self.notify({"checks": [{"name": "auto_paper_scanner", "ok": False, "reason": "scan_failed"}]})
+        self.notify({"checks": [{"name": "auto_paper_scanner", "ok": True, "reason": "outside_market_hours"}]})
+        text = json.loads(self.send.call_args.args[0].data)["text"]
+        self.assertIn("No longer reported: auto_paper_scanner", text)
+        self.assertNotIn("Recovered", text)
