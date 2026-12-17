@@ -92,7 +92,6 @@ jobs:
           QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
           QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
         run: |
-          python -m pip install "dhanhq==2.2.0"
           python -m pip check
           python -c "from importlib.metadata import version; assert version('dhanhq') == '2.2.0'"
           PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs -o addopts='' --timeout=60 services/tests/test_broker_status.py::test_dhan_market_feed_rejects_stale_reconnect services/tests/test_broker_status.py::test_dhan_sdk_receiving_and_cleanup services/tests/test_broker_status.py::test_dhan_actual_sdk_loop_stops_on_stale_credentials services/tests/test_broker_status.py::test_dhan_provider_final_lifecycle_cleanup services/tests/test_broker_status.py::test_dhan_provider_generator_shutdown_timeout services/tests/test_broker_status.py::test_dhan_provider_tick_receiving_cleanup services/tests/test_broker_status.py::test_dhan_provider_restores_previous_event_loop services/tests/test_broker_status.py::test_dhan_provider_releases_owned_event_loop services/tests/test_broker_status.py::test_dhan_receiving_stops_after_credential_rotation services/tests/test_broker_status.py::test_dhan_active_receive_rejects_rotated_credentials
@@ -149,7 +148,6 @@ jobs:
           QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
           QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
         run: |
-          python -m pip install "dhanhq==2.2.0"
           python -m pip check
           python -c "from importlib.metadata import version; assert version('dhanhq') == '2.2.0'"
           PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs -o addopts='' --timeout=60 services/tests/test_broker_status.py::test_dhan_market_feed_rejects_stale_reconnect services/tests/test_broker_status.py::test_dhan_sdk_receiving_and_cleanup services/tests/test_broker_status.py::test_dhan_actual_sdk_loop_stops_on_stale_credentials services/tests/test_broker_status.py::test_dhan_provider_final_lifecycle_cleanup services/tests/test_broker_status.py::test_dhan_provider_generator_shutdown_timeout services/tests/test_broker_status.py::test_dhan_provider_tick_receiving_cleanup services/tests/test_broker_status.py::test_dhan_provider_restores_previous_event_loop services/tests/test_broker_status.py::test_dhan_provider_releases_owned_event_loop services/tests/test_broker_status.py::test_dhan_receiving_stops_after_credential_rotation services/tests/test_broker_status.py::test_dhan_active_receive_rejects_rotated_credentials
