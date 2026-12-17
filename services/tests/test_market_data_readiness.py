@@ -211,3 +211,35 @@ def test_legacy_ingestion_success_cannot_authorize_execution(monkeypatch):
     result = apply_ingestion_outcome({"healthy": True, "execution_fresh": True, "market_live": True}, "NIFTY", "1m")
     assert result["execution_fresh"] is False
     assert result["reason"] == "provider_ingestion_unverified"
+
+def test_closing_bar_pending_requires_verified_ingestion_lease(monkeypatch):
+    from Backend.application.market_data_readiness import apply_ingestion_outcome
+    from Backend.application.redis_service import redis_service
+
+    close = datetime(2026, 12, 17, 15, 30, tzinfo=IST)
+    settings = CandleValidationSettings(holidays=set(), delayed_feed_tolerance_seconds=60)
+    for seconds in (20, 89, 119):
+        pending = stored_market_data_readiness(close - timedelta(minutes=2),
+                                               now=close + timedelta(seconds=seconds), settings=settings)
+        assert pending["reason"] == "closing_bar_pending"
+        for outcome, reason in (
+            (None, "provider_ingestion_unverified"),
+            ({}, "provider_ingestion_unverified"),
+            ({"healthy": 1}, "provider_ingestion_unverified"),
+            ({"healthy": False}, "provider_ingestion_failed"),
+            ({"healthy": True}, "closing_bar_pending"),
+        ):
+            monkeypatch.setattr(redis_service, "get_json", lambda key: outcome)
+            result = apply_ingestion_outcome(pending, "NIFTY", "1m")
+            assert result["healthy"] is (reason == "closing_bar_pending")
+            assert result["reason"] == reason
+            assert result["execution_fresh"] is False
+
+    monkeypatch.setattr(redis_service, "get_json", lambda key: None)
+    completed = stored_market_data_readiness(close - timedelta(minutes=1),
+                                             now=close + timedelta(minutes=3), settings=settings)
+    assert apply_ingestion_outcome(completed, "NIFTY", "1m") == completed
+    stale = stored_market_data_readiness(close - timedelta(minutes=2),
+                                         now=close + timedelta(seconds=120), settings=settings)
+    monkeypatch.setattr(redis_service, "get_json", lambda key: {"healthy": True})
+    assert not apply_ingestion_outcome(stale, "NIFTY", "1m")["healthy"]
