@@ -1,0 +1,21 @@
+name: Independent review contract tests
+on:
+  pull_request:
+    paths:
+      - scripts/independent_review_contract.py
+      - tests/test_independent_review_contract.py
+      - .github/workflows/independent-review-contract.yml
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_independent_review_contract.py
