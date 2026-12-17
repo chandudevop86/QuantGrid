@@ -837,3 +837,58 @@ assert dhan_credentials() == {"client_id": None, "access_token": None}
     path.unlink()
     subprocess.run([sys.executable, "-c", fail_closed_code],
                    cwd=service_root, env=child_env, check=True, timeout=15)
+
+
+def test_shared_dhan_readiness_tracks_rotation_without_legacy_env(tmp_path, monkeypatch):
+    import base64
+    import json
+    from Backend.core import config
+    from Backend.infrastructure.market_data.dhan_provider import DhanProvider
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / "shared.env"
+    monkeypatch.setenv("QUANTGRID_DHAN_SHARED_ENV_FILE", str(path))
+    monkeypatch.setenv("QUANTGRID_BROKER_PROVIDER", "dhan")
+    for key in ("QUANTGRID_BROKER_CLIENT_ID", "QUANTGRID_BROKER_ACCESS_TOKEN",
+                "DHAN_CLIENT_ID", "DHAN_ACCESS_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(config, "ENV_FILE_LOADED", True)
+    config._cached_settings.cache_clear()
+    provider = DhanProvider()
+
+    def publish(token):
+        broker_api._write_env_values(path, {
+            "QUANTGRID_BROKER_CLIENT_ID": "test-account",
+            "QUANTGRID_BROKER_ACCESS_TOKEN": token,
+        })
+
+    def assert_readiness(expected):
+        assert config.get_settings().broker_configured is expected
+        assert provider.health_check()["configured"] is expected
+        assert provider.health_check()["healthy"] is expected
+        assert config.get_settings().live_trading_enabled is False
+
+    monkeypatch.setenv("QUANTGRID_ENABLE_LIVE_TRADING", "false")
+    try:
+        assert_readiness(False)
+        publish("first-test-token")
+        assert_readiness(True)
+        secret = config.get_settings().auth_secret
+        publish("rotated-test-token")
+        assert_readiness(True)
+        assert config.get_settings().auth_secret == secret
+
+        # A stale environment must not override a missing, unsafe or expired file.
+        monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "stale-account")
+        monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "stale-token")
+        encoded = base64.urlsafe_b64encode(json.dumps({"exp": 1}).encode()).decode().rstrip("=")
+        publish(f"header.{encoded}.signature")
+        assert_readiness(False)
+        publish("recovered-test-token")
+        assert_readiness(True)
+        path.chmod(0o644)
+        assert_readiness(False)
+        path.unlink()
+        assert_readiness(False)
+    finally:
+        config._cached_settings.cache_clear()
