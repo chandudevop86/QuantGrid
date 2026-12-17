@@ -15,7 +15,7 @@ from Backend.application.job_queue import enqueue_job
 from Backend.application.job_store import count_jobs
 from Backend.application.kill_switch import kill_switch_status
 from Backend.application.redis_service import redis_service
-from Backend.application.market_data_readiness import stored_market_data_readiness
+from Backend.application.market_data_readiness import apply_ingestion_outcome, stored_market_data_readiness
 from Backend.application.market_data_store import market_data_summary
 from Backend.domain.security.audit import write_audit_log
 from Backend.domain.security.models import User
@@ -223,7 +223,9 @@ def _trading_readiness(settings) -> dict[str, object]:
     provider = str(getattr(settings, "market_data_provider", "") or "").strip().lower()
     trading_grade_market_data = bool(provider and (provider != "yahoo" or getattr(settings, "allow_yahoo_for_live", False)))
     market_store = market_data_summary("NIFTY", "1m")
-    market_readiness = stored_market_data_readiness(market_store.get("latest_candle_at"))
+    market_readiness = apply_ingestion_outcome(
+        stored_market_data_readiness(market_store.get("latest_candle_at")), "NIFTY", "1m",
+    )
     reconciliation = reconciliation_status()
     worker = _worker_readiness()
     operational = _operational_readiness()
