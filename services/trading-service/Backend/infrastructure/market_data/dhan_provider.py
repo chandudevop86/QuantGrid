@@ -46,7 +46,30 @@ class DhanProvider(EnvConfiguredProvider):
 
     def health_check(self) -> dict[str, Any]:
         with DHAN_CREDENTIAL_LOCK:
-            return super().health_check()
+            if not os.getenv("QUANTGRID_DHAN_SHARED_ENV_FILE"):
+                return super().health_check()
+            from Backend.infrastructure.broker.dhan_status import dhan_credentials, _jwt_expired
+
+            credentials = dhan_credentials()
+            missing = [
+                key for key, value in zip(self.required_env, (
+                    credentials["client_id"], credentials["access_token"],
+                )) if not value
+            ]
+            token = credentials["access_token"]
+            expired = bool(token and _jwt_expired(token))
+            configured = not missing and not expired
+            return self.status_payload() | {
+                "configured": configured,
+                "connected": False,
+                "healthy": configured,
+                "missing_config": missing,
+                "message": (
+                    "Shared Dhan credentials configured." if configured else
+                    "Shared Dhan token expired." if expired else
+                    "Shared Dhan credentials unavailable."
+                ),
+            }
 
     def normalize_symbol(self, symbol: str) -> str:
         return symbol.upper()
