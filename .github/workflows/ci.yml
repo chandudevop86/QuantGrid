@@ -86,6 +86,13 @@ jobs:
         run: python scripts/check_no_secrets.py
       - name: Production config guard
         run: python scripts/check_production_config.py
+      - name: Mandatory P0 node-level regression evidence
+        env:
+          QUANTGRID_ENV: local
+          QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
+          QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
+        run: |
+          PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs --timeout=60 services/tests/test_broker_status.py::test_dhan_login_publication_lock services/tests/test_broker_status.py::test_settings_access_waits_for_credential_publication services/tests/test_broker_status.py::test_dhan_provider_health_waits_for_credential_publication
       - name: Pytest with coverage
         env:
           QUANTGRID_ENV: local
@@ -125,6 +132,13 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
           python -m pip check
+      - name: Mandatory P0 node-level regression evidence
+        env:
+          QUANTGRID_ENV: local
+          QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
+          QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
+        run: |
+          PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs --timeout=60 services/tests/test_broker_status.py::test_dhan_login_publication_lock services/tests/test_broker_status.py::test_settings_access_waits_for_credential_publication services/tests/test_broker_status.py::test_dhan_provider_health_waits_for_credential_publication
       - name: Production runtime regression tests
         env:
           QUANTGRID_ENV: local

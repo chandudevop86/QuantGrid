@@ -7,6 +7,8 @@ import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
+from Backend.core.credential_lock import DHAN_CREDENTIAL_LOCK
+
 logger = logging.getLogger(__name__)
 ENV_FILE_LOADED = False
 LOCAL_ENVIRONMENTS = {"local", "dev", "development", "test"}
@@ -113,7 +115,8 @@ def ensure_env_loaded() -> None:
 
 
 def get_settings() -> Settings:
-    return _cached_settings()
+    with DHAN_CREDENTIAL_LOCK:
+        return _cached_settings()
 
 
 def reload_settings() -> Settings:
@@ -122,8 +125,9 @@ def reload_settings() -> Settings:
     Only needed by tests (or anything that mutates env vars at runtime and needs the change
     to take effect immediately) -- normal request handling should just call get_settings().
     """
-    _cached_settings.cache_clear()
-    return _cached_settings()
+    with DHAN_CREDENTIAL_LOCK:
+        _cached_settings.cache_clear()
+        return _cached_settings()
 
 
 @functools.lru_cache(maxsize=1)

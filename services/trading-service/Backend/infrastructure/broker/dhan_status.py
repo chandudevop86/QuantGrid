@@ -12,9 +12,11 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from Backend.infrastructure.http_safety import require_https_url
+from Backend.core.credential_lock import DHAN_CREDENTIAL_LOCK
 
 
 DHAN_PROFILE_URL = "https://api.dhan.co/v2/profile"
+
 _PROFILE_CACHE_LOCK = threading.Lock()
 _PROFILE_CACHE: dict[str, Any] = {"key": None, "expires_at": 0.0, "status": None}
 
@@ -28,10 +30,11 @@ def _masked(value: str | None) -> str | None:
 
 
 def dhan_credentials() -> dict[str, str | None]:
-    return {
-        "client_id": os.getenv("QUANTGRID_BROKER_CLIENT_ID") or os.getenv("DHAN_CLIENT_ID"),
-        "access_token": os.getenv("QUANTGRID_BROKER_ACCESS_TOKEN") or os.getenv("DHAN_ACCESS_TOKEN"),
-    }
+    with DHAN_CREDENTIAL_LOCK:
+        return {
+            "client_id": os.getenv("QUANTGRID_BROKER_CLIENT_ID") or os.getenv("DHAN_CLIENT_ID"),
+            "access_token": os.getenv("QUANTGRID_BROKER_ACCESS_TOKEN") or os.getenv("DHAN_ACCESS_TOKEN"),
+        }
 
 
 def _now_iso() -> str:

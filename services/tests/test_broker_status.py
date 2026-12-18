@@ -458,3 +458,152 @@ def test_dhan_login_rejects_configuration_line_injection(monkeypatch):
             ), _role="admin")
         assert error.value.status_code == 400
         assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
+
+
+def test_dhan_login_publication_lock(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / ".env"
+    monkeypatch.setattr(broker_api, "_env_file_path", lambda: path)
+    monkeypatch.setenv("QUANTGRID_BROKER_PROVIDER", "dhan")
+    monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "initial-client")
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "initial-token")
+    persisted, release, validated = Event(), Event(), Event()
+    original_write = broker_api._write_env_values
+
+    def validate(credentials):
+        if credentials["client_id"] == "second-client":
+            validated.set()
+        return {"connected": True, "authenticated": True}
+
+    def write(target, values):
+        original_write(target, values)
+        if values["QUANTGRID_BROKER_CLIENT_ID"] == "first-client":
+            persisted.set()
+            assert release.wait(10)
+
+    monkeypatch.setattr(broker_api, "validate_dhan_credentials", validate)
+    monkeypatch.setattr(broker_api, "_write_env_values", write)
+
+    def login(prefix):
+        return broker_api.dhan_login(broker_api.DhanLoginRequest(
+            client_id=prefix + "-client", access_token=prefix + "-token", persist=True
+        ), _role="admin")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(login, "first")
+        try:
+            assert persisted.wait(10)
+            second = pool.submit(login, "second")
+            assert validated.wait(10)
+            acquired = broker_api.DHAN_CREDENTIAL_LOCK.acquire(blocking=False)
+            if acquired:
+                broker_api.DHAN_CREDENTIAL_LOCK.release()
+            assert not acquired
+        finally:
+            release.set()
+        first.result(timeout=10)
+        second.result(timeout=10)
+    assert dhan_status.dhan_credentials() == {
+        "client_id": "second-client", "access_token": "second-token",
+    }
+    assert "QUANTGRID_BROKER_CLIENT_ID=second-client" in path.read_text()
+    assert "QUANTGRID_BROKER_ACCESS_TOKEN=second-token" in path.read_text()
+
+
+def test_settings_access_waits_for_credential_publication(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from Backend.core import config
+    from Backend.core.credential_lock import DHAN_CREDENTIAL_LOCK
+
+    entered = Event()
+    release = Event()
+    attempted = Event()
+    read = Event()
+    sentinel = object()
+
+    def cached():
+        read.set()
+        return sentinel
+
+    monkeypatch.setattr(config, "_cached_settings", cached)
+
+    def writer():
+        with DHAN_CREDENTIAL_LOCK:
+            entered.set()
+            assert release.wait(10)
+
+    def reader():
+        attempted.set()
+        return config.get_settings()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writing = pool.submit(writer)
+        try:
+            assert entered.wait(10)
+            reading = pool.submit(reader)
+            assert attempted.wait(10)
+            assert not read.wait(0.1)
+        finally:
+            release.set()
+        writing.result(timeout=10)
+        assert reading.result(timeout=10) is sentinel
+    assert read.is_set()
+
+
+def test_dhan_provider_health_waits_for_credential_publication(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from Backend.core.credential_lock import DHAN_CREDENTIAL_LOCK
+    from Backend.infrastructure.market_data.dhan_provider import DhanProvider
+
+    monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "test-client")
+    monkeypatch.delenv("QUANTGRID_BROKER_ACCESS_TOKEN", raising=False)
+    entered, attempted, release, finished = Event(), Event(), Event(), Event()
+
+    def writer():
+        with DHAN_CREDENTIAL_LOCK:
+            entered.set()
+            assert release.wait(10)
+            monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "test-token")
+
+    def reader():
+        attempted.set()
+        result = DhanProvider().health_check()
+        finished.set()
+        return result
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writing = pool.submit(writer)
+        try:
+            assert entered.wait(10)
+            reading = pool.submit(reader)
+            assert attempted.wait(10)
+            assert not finished.wait(0.1)
+        finally:
+            release.set()
+        writing.result(timeout=10)
+        result = reading.result(timeout=10)
+    assert result["configured"] is True
+    assert result["missing_config"] == []
+
+
+def test_dhan_sdk_rejects_expired_credentials(monkeypatch):
+    import base64
+    import json
+    import sys
+    import types
+    import pytest
+    from Backend.infrastructure.market_data import dhan_sdk
+    payload = base64.urlsafe_b64encode(json.dumps({"exp": 1}).encode()).decode().rstrip("=")
+    token = "header." + payload + ".signature"
+    monkeypatch.setattr(dhan_sdk, "dhan_credentials", lambda: {"client_id": "123", "access_token": token})
+    def forbidden(*args, **kwargs):
+        pytest.fail("expired credential reached SDK constructor")
+    monkeypatch.setitem(sys.modules, "dhanhq", types.SimpleNamespace(DhanContext=forbidden, dhanhq=forbidden, MarketFeed=forbidden))
+    for factory in (dhan_sdk.dhan_sdk_client, dhan_sdk.dhan_market_feed_class):
+        with pytest.raises(dhan_sdk.DhanSdkUnavailable, match="token expired"):
+            factory()
