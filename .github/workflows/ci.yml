@@ -93,6 +93,13 @@ jobs:
           QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
         run: |
           PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs -o addopts='' --timeout=60 services/tests/test_dhan_quote_segment_isolation.py::test_quote_isolated_by_exchange_segment services/tests/test_dhan_quote_segment_isolation.py::test_missing_segment_does_not_fall_back_to_index services/tests/test_dhan_quote_segment_isolation.py::test_missing_security_does_not_return_another_quote services/tests/test_dhan_quote_segment_isolation.py::test_provider_rejects_wrong_segment_and_invalid_quote_without_marking_fresh
+      - name: Mandatory WebSocket session revocation regression
+        env:
+          QUANTGRID_ENV: local
+          QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
+          QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
+        run: |
+          PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs -o addopts='' --timeout=60 services/tests/test_websocket_session_deadline.py services/tests/test_auth_and_execution_access.py::test_websocket_password_reset_revalidates_during_continuous_frames services/tests/test_auth_and_execution_access.py::test_websocket_revalidates_token_after_handshake
       - name: Pytest with coverage
         env:
           QUANTGRID_ENV: local
@@ -147,6 +154,13 @@ jobs:
           QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
         run: |
           PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs -o addopts='' --timeout=60 services/tests/test_dhan_quote_segment_isolation.py::test_quote_isolated_by_exchange_segment services/tests/test_dhan_quote_segment_isolation.py::test_missing_segment_does_not_fall_back_to_index services/tests/test_dhan_quote_segment_isolation.py::test_missing_security_does_not_return_another_quote services/tests/test_dhan_quote_segment_isolation.py::test_provider_rejects_wrong_segment_and_invalid_quote_without_marking_fresh
+      - name: Mandatory WebSocket session revocation regression
+        env:
+          QUANTGRID_ENV: local
+          QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
+          QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
+        run: |
+          PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs -o addopts='' --timeout=60 services/tests/test_websocket_session_deadline.py services/tests/test_auth_and_execution_access.py::test_websocket_password_reset_revalidates_during_continuous_frames services/tests/test_auth_and_execution_access.py::test_websocket_revalidates_token_after_handshake
       - name: Production runtime regression tests
         env:
           QUANTGRID_ENV: local
