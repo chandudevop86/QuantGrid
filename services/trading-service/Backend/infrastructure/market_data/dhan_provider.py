@@ -129,7 +129,7 @@ class DhanProvider(EnvConfiguredProvider):
                 }
             )
 
-            quote = _extract_quote(raw, security_id)
+            quote = _extract_quote(raw, security_id, "IDX_I")
             logger.debug("Fetched Dhan index quote for %s", normalized)
 
             ltp = (
@@ -160,7 +160,7 @@ class DhanProvider(EnvConfiguredProvider):
         raw = dhan.ohlc_data(securities={exchange_segment: [security]})
         logger.debug("Raw Dhan response: %r", raw)
         
-        quote = _extract_quote(raw, security_id)
+        quote = _extract_quote(raw, security_id, exchange_segment)
         
         logger.debug("Extracted quote: %r", quote)
 
@@ -390,35 +390,21 @@ def _period_days(period: str) -> int:
 
     return 1
 
-def _extract_quote(raw: Any, security_id: str) -> dict[str, Any]:
-
+def _extract_quote(raw: Any, security_id: str, exchange_segment: str = "IDX_I") -> dict[str, Any]:
+    # Security IDs are scoped to an exchange segment. Never search other segments.
     if not isinstance(raw, dict):
         return {}
-
     data = raw.get("data", raw)
-
-    # Dhan sometimes returns nested data
     if isinstance(data, dict) and "data" in data:
         data = data["data"]
-
     if not isinstance(data, dict):
         return {}
+    segment = data.get(exchange_segment)
+    if not isinstance(segment, dict):
+        return {}
+    quote = segment.get(str(security_id))
+    return quote if isinstance(quote, dict) else {}
 
-    idx_data = data.get("IDX_I")
-
-    if isinstance(idx_data, dict):
-        quote = idx_data.get(str(security_id))
-        if isinstance(quote, dict):
-            return quote
-
-    # fallback recursive search
-    for value in data.values():
-        if isinstance(value, dict):
-            found = _extract_quote(value, security_id)
-            if found:
-                return found
-
-    return {}
 
 def _valid_ohlc(row: dict[str, Any]) -> bool:
     values = [row.get(key) for key in ("open", "high", "low", "close")]
