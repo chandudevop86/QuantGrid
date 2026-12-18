@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from Backend.infrastructure.broker.dhan_status import dhan_credentials, _jwt_expired
@@ -36,6 +37,7 @@ def dhan_market_feed_class() -> Any:
         raise DhanSdkUnavailable("broker token expired")
     class CredentialGuardedMarketFeed(MarketFeed):
         _credential_failure = None
+        _credential_poll_seconds = 0.5
 
         def run(self):
             self._credential_failure = None
@@ -57,14 +59,29 @@ def dhan_market_feed_class() -> Any:
                 self._reject_credentials("broker token expired")
             if (self.client_id, self.access_token) != (current["client_id"], current["access_token"]):
                 self._reject_credentials("broker credentials changed; recreate market feed")
-        async def connect(self):
+        async def _guard_io(self, operation):
             self._require_current_credentials()
-            return await super().connect()
+            task = asyncio.create_task(operation())
+            try:
+                while not task.done():
+                    await asyncio.wait({task}, timeout=self._credential_poll_seconds)
+                    self._require_current_credentials()
+                self._require_current_credentials()
+                return task.result()
+            finally:
+                if not task.done():
+                    # Do not await an indefinitely blocked/cancellation-resistant
+                    # transport. The provider owns bounded loop cleanup.
+                    task.cancel()
+                    await asyncio.wait({task}, timeout=self._credential_poll_seconds)
+                if task.done() and not task.cancelled():
+                    # Retrieve exceptions even if credential rejection won the race.
+                    task.exception()
+
+        async def connect(self):
+            return await self._guard_io(super().connect)
 
         async def get_instrument_data(self):
-            self._require_current_credentials()
-            tick = await super().get_instrument_data()
-            self._require_current_credentials()
-            return tick
+            return await self._guard_io(super().get_instrument_data)
 
     return DhanContext(credentials["client_id"], credentials["access_token"]), CredentialGuardedMarketFeed

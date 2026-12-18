@@ -1337,3 +1337,65 @@ def test_dhan_active_receive_rejects_rotated_credentials(monkeypatch):
     finally:
         feed.loop.close()
         asyncio.set_event_loop(None)
+
+
+def test_dhan_stalled_sdk_io_rejects_rotated_credentials(monkeypatch):
+    import asyncio
+    import pytest
+    from dhanhq import MarketFeed
+    from Backend.infrastructure.market_data import dhan_sdk
+
+    credentials = {"client_id": "123", "access_token": "first-token"}
+    monkeypatch.setattr(dhan_sdk, "dhan_credentials", lambda: dict(credentials))
+
+    for operation in ("connect", "get_instrument_data"):
+        credentials["access_token"] = "first-token"
+        events = []
+
+        async def stalled(feed):
+            try:
+                events.append("started")
+                credentials["access_token"] = "rotated-token"
+                await asyncio.Future()
+            finally:
+                events.append("cancelled")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(MarketFeed, operation, stalled)
+            context, factory = dhan_sdk.dhan_market_feed_class()
+            patch.setattr(factory, "_credential_poll_seconds", 0.01)
+            feed = factory(context, [], "v2")
+            try:
+                with pytest.raises(dhan_sdk.DhanSdkUnavailable, match="credentials changed"):
+                    feed.loop.run_until_complete(asyncio.wait_for(getattr(feed, operation)(), timeout=1))
+                assert events == ["started", "cancelled"]
+                assert not feed._running
+                assert not asyncio.all_tasks(feed.loop)
+            finally:
+                feed.loop.close()
+                asyncio.set_event_loop(None)
+
+
+def test_dhan_inflight_connect_cannot_return_success_after_rotation(monkeypatch):
+    import asyncio
+    import pytest
+    from dhanhq import MarketFeed
+    from Backend.infrastructure.market_data import dhan_sdk
+
+    credentials = {"client_id": "123", "access_token": "first-token"}
+    monkeypatch.setattr(dhan_sdk, "dhan_credentials", lambda: dict(credentials))
+
+    async def connect(feed):
+        await asyncio.sleep(0)
+        credentials["access_token"] = "rotated-token"
+
+    monkeypatch.setattr(MarketFeed, "connect", connect)
+    context, factory = dhan_sdk.dhan_market_feed_class()
+    feed = factory(context, [], "v2")
+    try:
+        with pytest.raises(dhan_sdk.DhanSdkUnavailable, match="credentials changed"):
+            feed.loop.run_until_complete(feed.connect())
+        assert not feed._running
+    finally:
+        feed.loop.close()
+        asyncio.set_event_loop(None)
