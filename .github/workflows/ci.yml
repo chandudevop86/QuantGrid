@@ -86,6 +86,13 @@ jobs:
         run: python scripts/check_no_secrets.py
       - name: Production config guard
         run: python scripts/check_production_config.py
+      - name: Mandatory P0 node-level regression evidence
+        env:
+          QUANTGRID_ENV: local
+          QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
+          QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
+        run: |
+          PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs --timeout=60 services/tests/test_market_data_readiness.py::test_dec14_boundary_replay_rejects_unfinished_and_old_candles services/tests/test_worker_auto_paper_schedule.py::test_strategy_batch_reuses_snapshot_and_isolates_mutations services/tests/test_worker_auto_paper_schedule.py::test_periodic_scan_blocks_uncompleted_snapshot services/tests/test_worker_auto_paper_schedule.py::test_periodic_scan_blocks_shared_ingestion_failure services/tests/test_worker_auto_paper_schedule.py::test_ingestion_failed_publication_prevents_provider_fetch services/tests/test_candle_storage_alignment.py::test_storage_rejects_october_first_style_offset_seconds services/tests/test_candle_storage_alignment.py::test_storage_drops_entire_offset_only_batch_without_writing services/tests/test_market_data_readiness.py::test_exact_close_disables_execution_and_requires_final_candle services/tests/test_market_data_readiness.py::test_opening_bar_pending_is_bounded_and_never_execution_fresh services/tests/test_market_data_readiness.py::test_opening_window_does_not_mask_missing_old_or_future_data services/tests/test_real_money_safety_paths.py::test_trading_readiness_blocks_healthy_opening_pending services/tests/test_real_money_safety_paths.py::test_trading_readiness_requires_verified_ingestion_lease services/tests/test_real_money_safety_paths.py::test_direct_live_guardrail_requires_completed_symbol_ingestion services/tests/test_market_data_readiness.py::test_closing_bar_pending_requires_verified_ingestion_lease services/tests/test_host_watchdog.py::test_opening_pending_does_not_mask_dhan_outage services/tests/test_market_data_readiness.py::test_completed_session_rejects_future_and_after_close_candles services/tests/test_market_data_readiness.py::test_shared_ingestion_outage_overrides_opening_grace_and_recovers services/tests/test_market_data_readiness.py::test_missing_ingestion_state_blocks_live_readiness services/tests/test_market_data_readiness.py::test_ingestion_success_lease_is_bounded services/tests/test_market_data_readiness.py::test_legacy_ingestion_success_cannot_authorize_execution services/tests/test_worker_auto_paper_schedule.py::test_periodic_scan_opening_pending_requires_verified_ingestion_and_expires services/tests/test_worker_auto_paper_schedule.py::test_periodic_scan_opening_pending_cannot_mask_another_symbol_failure services/tests/test_worker_progress.py::test_worker_progress_pending_deadline_cleared_on_terminal_scan services/tests/test_host_watchdog.py::test_scanner_pending_deadline_fails_closed_after_opening_window services/tests/test_market_data_provider.py::test_dhan_history_excludes_bar_incomplete_when_request_started services/tests/test_market_data_provider.py::test_dhan_history_only_unfinished_does_not_mark_fetch services/tests/test_ingestion_fence.py services/tests/test_market_data_readiness.py::test_production_ingestion_readiness_requires_independent_fence
       - name: Pytest with coverage
         env:
           QUANTGRID_ENV: local
@@ -99,7 +106,7 @@ jobs:
           QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
         run: |
           PYTHONPATH=services/trading-service:services/tests:. \
-            python -m pytest -q --timeout=60 services/tests/options
+            python -m pytest -q -rs --timeout=60 services/tests/options
       - name: Backtest positive-trade parity
         env:
           QUANTGRID_ENV: local
@@ -125,6 +132,13 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
           python -m pip check
+      - name: Mandatory P0 node-level regression evidence
+        env:
+          QUANTGRID_ENV: local
+          QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
+          QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
+        run: |
+          PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs --timeout=60 services/tests/test_market_data_readiness.py::test_dec14_boundary_replay_rejects_unfinished_and_old_candles services/tests/test_worker_auto_paper_schedule.py::test_strategy_batch_reuses_snapshot_and_isolates_mutations services/tests/test_worker_auto_paper_schedule.py::test_periodic_scan_blocks_uncompleted_snapshot services/tests/test_worker_auto_paper_schedule.py::test_periodic_scan_blocks_shared_ingestion_failure services/tests/test_worker_auto_paper_schedule.py::test_ingestion_failed_publication_prevents_provider_fetch services/tests/test_candle_storage_alignment.py::test_storage_rejects_october_first_style_offset_seconds services/tests/test_candle_storage_alignment.py::test_storage_drops_entire_offset_only_batch_without_writing services/tests/test_market_data_readiness.py::test_exact_close_disables_execution_and_requires_final_candle services/tests/test_market_data_readiness.py::test_opening_bar_pending_is_bounded_and_never_execution_fresh services/tests/test_market_data_readiness.py::test_opening_window_does_not_mask_missing_old_or_future_data services/tests/test_real_money_safety_paths.py::test_trading_readiness_blocks_healthy_opening_pending services/tests/test_real_money_safety_paths.py::test_trading_readiness_requires_verified_ingestion_lease services/tests/test_real_money_safety_paths.py::test_direct_live_guardrail_requires_completed_symbol_ingestion services/tests/test_market_data_readiness.py::test_closing_bar_pending_requires_verified_ingestion_lease services/tests/test_host_watchdog.py::test_opening_pending_does_not_mask_dhan_outage services/tests/test_market_data_readiness.py::test_completed_session_rejects_future_and_after_close_candles services/tests/test_market_data_readiness.py::test_shared_ingestion_outage_overrides_opening_grace_and_recovers services/tests/test_market_data_readiness.py::test_missing_ingestion_state_blocks_live_readiness services/tests/test_market_data_readiness.py::test_ingestion_success_lease_is_bounded services/tests/test_market_data_readiness.py::test_legacy_ingestion_success_cannot_authorize_execution services/tests/test_worker_auto_paper_schedule.py::test_periodic_scan_opening_pending_requires_verified_ingestion_and_expires services/tests/test_worker_auto_paper_schedule.py::test_periodic_scan_opening_pending_cannot_mask_another_symbol_failure services/tests/test_worker_progress.py::test_worker_progress_pending_deadline_cleared_on_terminal_scan services/tests/test_host_watchdog.py::test_scanner_pending_deadline_fails_closed_after_opening_window services/tests/test_market_data_provider.py::test_dhan_history_excludes_bar_incomplete_when_request_started services/tests/test_market_data_provider.py::test_dhan_history_only_unfinished_does_not_mark_fetch services/tests/test_ingestion_fence.py services/tests/test_market_data_readiness.py::test_production_ingestion_readiness_requires_independent_fence
       - name: Production runtime regression tests
         env:
           QUANTGRID_ENV: local

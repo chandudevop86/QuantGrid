@@ -67,6 +67,7 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://quant:local-quantgrid-postgres@postgres:5432/quantgrid}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      QUANTGRID_INGESTION_FENCE_DIR: /app/data/ingestion-fence
       JOB_STORE_DB_FILE: /app/data/dashboard_jobs.sqlite3
       MARKET_DATA_DB_FILE: /app/data/market_data.sqlite3
     ports:
@@ -104,6 +105,7 @@ services:
       QUANTGRID_USERS: ${QUANTGRID_USERS:-}
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://quant:local-quantgrid-postgres@postgres:5432/quantgrid}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      QUANTGRID_INGESTION_FENCE_DIR: /app/data/ingestion-fence
       JOB_STORE_DB_FILE: /app/data/dashboard_jobs.sqlite3
       MARKET_DATA_DB_FILE: /app/data/market_data.sqlite3
     volumes:

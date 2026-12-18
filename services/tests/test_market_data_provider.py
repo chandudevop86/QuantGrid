@@ -1254,6 +1254,26 @@ assert not service.release_lock(lock, "not-owner")
         assert service.release_lock(lock, replacement)
         assert service.acquire_lock(lock, ttl_seconds=20)
 
+        # Independent worker and reader processes share ingestion outcomes.
+        ingestion_code = """
+import sys
+from Backend.application.market_data_readiness import publish_ingestion_outcome, apply_ingestion_outcome
+role = sys.argv[1]
+live = {"healthy": True, "execution_fresh": True, "market_live": True}
+if role in ("failure", "recovery"):
+    assert publish_ingestion_outcome("NIFTY", "1m", role == "recovery")
+else:
+    result = apply_ingestion_outcome(live, "NIFTY", "1m")
+    assert result["healthy"] is (role == "healthy")
+    assert result["execution_fresh"] is (role == "healthy")
+"""
+        ingestion_env = os.environ.copy()
+        ingestion_root = Path(__file__).resolve().parents[1] / "trading-service"
+        ingestion_env["PYTHONPATH"] = os.pathsep.join([str(ingestion_root), ingestion_env.get("PYTHONPATH", "")])
+        for role in ("blocked", "failure", "blocked", "recovery", "healthy"):
+            subprocess.run([sys.executable, "-c", ingestion_code, role],
+                           cwd=ingestion_root, env=ingestion_env, check=True, timeout=20)
+
         # Independent interpreters exercise the real market API retrieval path.
         broker_code = """
 import sys
@@ -1414,6 +1434,7 @@ def test_yahoo_finnifty_without_verified_ticker_fails_before_network(monkeypatch
 @pytest.mark.parametrize("raw,reason", [
     ({"status": "failure", "remarks": "private detail"}, "reported failure"),
     ({"status": "failure", "remarks": {"error_code": "DH-902", "error_message": "private detail"}}, "DH-902: Data API plan required"),
+    ({"status": "failure", "remarks": {"error_code": "808", "error_message": "private detail"}}, r"reported failure \(808\)"),
     ({"data": {}}, "no usable candles"),
     ({"data": {"timestamp": ["invalid"]}}, "malformed"),
 ])
@@ -1477,3 +1498,62 @@ def test_dhan_chain_spacing_starts_after_slow_expiry(monkeypatch):
     with pytest.raises(RuntimeError, match="request spacing active"):
         market_api._dhan_option_rows("NIFTY", [23400])
     assert calls == ["optionchain/expirylist", "optionchain"]
+
+
+@pytest.mark.parametrize("request_time,previous,forming", [
+    ("2026-12-18T09:16:30+05:30", "2026-12-18T09:15:00+05:30", "2026-12-18T09:16:00+05:30"),
+    ("2026-12-18T15:29:45+05:30", "2026-12-18T15:28:00+05:30", "2026-12-18T15:29:00+05:30"),
+])
+def test_dhan_history_excludes_bar_incomplete_when_request_started(
+    monkeypatch, request_time, previous, forming,
+):
+    from Backend.infrastructure.market_data import dhan_provider as module
+    from datetime import timedelta
+
+    clock = [datetime.fromisoformat(request_time)]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0].astimezone(tz) if tz else clock[0].replace(tzinfo=None)
+
+    def response(**kwargs):
+        assert kwargs["to_date"] == datetime.fromisoformat(request_time).strftime("%Y-%m-%d %H:%M:%S")
+        # Simulate a slow response crossing the minute boundary.
+        clock[0] += timedelta(minutes=2)
+        return {"data": [
+            dict(timestamp=stamp, open=100, high=105, low=99, close=101, volume=0)
+            for stamp in (previous, forming)
+        ]}
+
+    provider = module.DhanProvider()
+    monkeypatch.setattr(provider, "_require_configured", lambda: None)
+    monkeypatch.setattr(provider, "resolve_instrument", lambda symbol: {
+        "security_id": "13", "exchange_segment": "IDX_I",
+    })
+    monkeypatch.setattr(module, "datetime", Clock)
+    monkeypatch.setattr(module, "dhan_sdk_client", lambda: SimpleNamespace(intraday_minute_data=response))
+    result = provider.get_candles("NIFTY", "1m", "5d", 100)
+    assert [row["timestamp"] for row in result] == [previous]
+
+
+def test_dhan_history_only_unfinished_does_not_mark_fetch(monkeypatch):
+    from Backend.infrastructure.market_data import dhan_provider as module
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 18, 9, 15, 30, tzinfo=ZoneInfo("Asia/Kolkata")).astimezone(tz)
+
+    provider = module.DhanProvider()
+    monkeypatch.setattr(provider, "_require_configured", lambda: None)
+    monkeypatch.setattr(provider, "resolve_instrument", lambda symbol: {
+        "security_id": "13", "exchange_segment": "IDX_I",
+    })
+    monkeypatch.setattr(module, "datetime", Clock)
+    raw = {"data": [dict(timestamp="2026-12-18T09:15:00+05:30",
+                         open=100, high=105, low=99, close=101, volume=0)]}
+    monkeypatch.setattr(module, "dhan_sdk_client", lambda: SimpleNamespace(intraday_minute_data=lambda **kw: raw))
+    monkeypatch.setattr(provider, "mark_fetch", lambda: pytest.fail("unfinished bar marked fresh"))
+    with pytest.raises(module.MarketDataProviderError, match="no usable candles"):
+        provider.get_candles("NIFTY", "1m", "5d", 100)

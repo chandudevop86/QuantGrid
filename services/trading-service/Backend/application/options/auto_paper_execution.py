@@ -33,8 +33,8 @@ def _number(value, name):
     return result
 
 
-def execute_option_paper(signal, *, capital: float, risk_pct: float, rr_ratio: float) -> dict:
-    return _execute_paper(signal, capital=capital, risk_pct=risk_pct, rr_ratio=rr_ratio)
+def execute_option_paper(signal, *, capital: float, risk_pct: float, rr_ratio: float, candle_ready=None) -> dict:
+    return _execute_paper(signal, capital=capital, risk_pct=risk_pct, rr_ratio=rr_ratio, candle_ready=candle_ready)
 
 
 def submit_manual_option_paper(*, actor_id: str, key: str, strike: int, side: str, lots: int) -> dict:
@@ -66,7 +66,7 @@ def preview_option_paper(*, strike: int, side: str) -> dict:
 
 
 def _execute_paper(signal, *, capital: float, risk_pct: float, rr_ratio: float,
-                   actor_id="auto-paper", request_key=None, requested_lots=None, requested_strike=None) -> dict:
+                   actor_id="auto-paper", request_key=None, requested_lots=None, requested_strike=None, candle_ready=None) -> dict:
     """Resolve the underlying direction, then size and fill the option at ask."""
     if signal.symbol.upper() != "NIFTY" or signal.side.upper() not in {"BUY", "SELL"}:
         return {"status": "no_trade", "reason": "unsupported_option_signal"}
@@ -124,6 +124,8 @@ def _execute_paper(signal, *, capital: float, risk_pct: float, rr_ratio: float,
         verify_exchange_quote_timestamp(quote["quote_timestamp"], now=datetime.now(timezone.utc))
         if not get_market_session().market_live or datetime.now(IST).time() >= SQUARE_OFF_TIME:
             return {"status": "no_trade", "reason": "outside_option_entry_hours"}
+        if candle_ready is not None and not candle_ready():
+            return {"status": "no_trade", "reason": "MARKET_DATA_NOT_EXECUTABLE: COMPLETED_CANDLE_REQUIRED"}
         verified = {**contract, **quote, "side": side, "lots": lots,
                     "execution_mode": "paper", "eligible": True,
                     "stop_loss": stop, "target": target, "strategy": signal.strategy_name,

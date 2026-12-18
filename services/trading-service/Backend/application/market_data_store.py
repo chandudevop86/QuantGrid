@@ -241,16 +241,15 @@ def store_candles(
     interval: str,
     source: str,
     candles: list[dict[str, Any]],
-) -> None:
+) -> int:
+    """Return accepted upsert count after successful persistence, not new rows."""
     candles = _aligned_candles_for_storage(candles, interval, symbol=symbol)
     if not candles:
-        return
+        return 0
     init_market_data_store()
     if not _use_sqlite():
         _db_store_candles(symbol=symbol, market_symbol=market_symbol, interval=interval, source=source, candles=candles)
-        return
-    if not candles:
-        return
+        return len(candles)
 
     rows = []
     stored_at = utc_now()
@@ -294,6 +293,7 @@ def store_candles(
             """,
             rows,
         )
+    return len(rows)
 
 
 def latest_candles(symbol: str, interval: str, limit: int) -> list[dict[str, Any]]:
