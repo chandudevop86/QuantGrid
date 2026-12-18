@@ -70,6 +70,11 @@ def check_dhan_profile(timeout: float = 8.0) -> dict[str, Any]:
     return _check_dhan_profile(dhan_credentials(), timeout=timeout)
 
 
+def validate_dhan_credentials(credentials: dict[str, str | None], timeout: float = 8.0) -> dict[str, Any]:
+    """Validate a candidate without changing process credentials or the shared cache."""
+    return _check_dhan_profile(credentials, timeout=timeout)
+
+
 def _check_dhan_profile(credentials: dict[str, str | None], *, timeout: float) -> dict[str, Any]:
     client_id = credentials["client_id"]
     access_token = credentials["access_token"]
