@@ -18,6 +18,9 @@ REQUIRED_JOBS = {
     },
     "security.yml": {"DevSecOps security gates"},
     "codeql.yml": {"Analyze (python)", "Analyze (javascript-typescript)"},
+    "ethical-hacker-agent.yml": {"defensive-scan"},
+    "ai-readiness.yml": {"readiness"},
+    "postgres-reservations.yml": {"postgres-reservations"},
 }
 
 

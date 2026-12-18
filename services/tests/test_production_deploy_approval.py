@@ -168,6 +168,41 @@ class TestProductionDeployApproval(unittest.TestCase):
                 with self.assertRaises(gate.DeploymentRefused):
                     gate.preflight(ENV, FakeGitHub(), lambda: health)
 
+    def test_all_six_required_workflows_run_on_every_main_push(self):
+        expected = {
+            "ci.yml", "security.yml", "codeql.yml", "ethical-hacker-agent.yml",
+            "ai-readiness.yml", "postgres-reservations.yml",
+        }
+        self.assertEqual(set(gate.REQUIRED_JOBS), expected)
+        for filename in expected:
+            with self.subTest(workflow=filename):
+                workflow = yaml.load(
+                    (ROOT / ".github/workflows" / filename).read_text(),
+                    Loader=yaml.BaseLoader,
+                )
+                self.assertIn("pull_request", workflow["on"])
+                self.assertIn("push", workflow["on"])
+                push = workflow["on"]["push"] or {}
+                if "branches" in push:
+                    self.assertIn("main", push["branches"])
+                self.assertFalse(set(push) & {
+                    "branches-ignore", "paths", "paths-ignore",
+                })
+
+    def test_each_additional_gate_rejects_missing_or_failed_job(self):
+        for filename in ("ethical-hacker-agent.yml", "ai-readiness.yml",
+                         "postgres-reservations.yml"):
+            for conclusion in (None, "failure", "skipped"):
+                with self.subTest(workflow=filename, conclusion=conclusion):
+                    api = FakeGitHub()
+                    run_id = api.runs[filename][0]["id"]
+                    if conclusion is None:
+                        api.jobs[run_id].clear()
+                    else:
+                        api.jobs[run_id][0]["conclusion"] = conclusion
+                    with self.assertRaises(gate.DeploymentRefused):
+                        gate.preflight(ENV, api, lambda: HEALTH)
+
     def test_workflow_only_manual_and_aws_requires_preflight(self):
         workflow = yaml.load(
             (ROOT / ".github/workflows/production-deploy.yml").read_text(),

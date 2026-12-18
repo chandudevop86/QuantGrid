@@ -2,6 +2,8 @@ name: Ethical Hacker Agent
 
 on:
   pull_request:
+  push:
+    branches: [main]
   schedule:
     - cron: "19 1 * * *"
   workflow_dispatch:
