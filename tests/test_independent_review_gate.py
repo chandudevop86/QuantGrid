@@ -3,7 +3,7 @@ import json
 import unittest
 
 from scripts.independent_review_contract import GATES
-from scripts.independent_review_gate import review_gate
+from scripts.independent_review_gate import REPOSITORY, WORKFLOW_PATHS, review_gate
 
 
 class ReviewGateTests(unittest.TestCase):
@@ -19,9 +19,15 @@ class ReviewGateTests(unittest.TestCase):
                          run_details=dict(last_run=dict(id="run", recorded_status="completed", chat_ref=chat),
                                           latest_result=dict(run_id="run", chat_ref=chat,
                                                              content_truncated=False, is_failure_message=False)))
-        self.snapshot = dict(number=244, state="open", head_sha=self.head, base_sha=self.base)
-        self.runs = [dict(name=name, status="completed", conclusion="success", id=i)
+        self.snapshot = dict(number=244, state="open", head_sha=self.head,
+                             base_sha=self.base, base="main", head_repo_full_name=REPOSITORY)
+        self.runs = [dict(name=name, status="completed", conclusion="success", id=i,
+                          head_sha=self.head, event="pull_request",
+                          repository={"full_name": REPOSITORY}, path=WORKFLOW_PATHS[name],
+                          pull_requests=[dict(number=244, head={"sha": self.head},
+                                              base={"sha": self.base, "ref": "main"})])
                      for i, name in enumerate(sorted(GATES), 1)]
+        self.fetch_base = lambda ref: self.base
         self.fetch_pr = lambda number: self.snapshot
         self.fetch_task = lambda reviewer_id: self.task
         self.fetch_runs = lambda head: self.runs
@@ -30,7 +36,7 @@ class ReviewGateTests(unittest.TestCase):
     def check(self):
         self.task["run_details"]["latest_result"]["content_text"] = json.dumps(self.report)
         return review_gate(fetch_task=self.fetch_task, fetch_pr=self.fetch_pr,
-                           fetch_runs=self.fetch_runs, reviewer_id="reviewer",
+                           fetch_runs=self.fetch_runs, fetch_base=self.fetch_base, reviewer_id="reviewer",
                            reviewer_prompt_sha256=self.digest, executive_chat_id="exec",
                            head=self.head, base=self.base, pr=244)
 
@@ -91,4 +97,38 @@ class ReviewGateTests(unittest.TestCase):
 
     def test_truncated_record(self):
         self.task["run_details"]["latest_result"]["content_truncated"] = True
+        self.assertFalse(self.check())
+
+    def test_reported_base_is_stale_against_current_ref(self):
+        self.fetch_base = lambda ref: "c" * 40
+        self.assertFalse(self.check())
+
+    def test_base_changes_during_retrieval(self):
+        ref_heads = iter([self.base, "c" * 40])
+        self.fetch_base = lambda ref: next(ref_heads)
+        self.assertFalse(self.check())
+
+    def test_ci_run_on_previous_base_cannot_authorize_current_base(self):
+        self.runs[0]["pull_requests"][0]["base"]["sha"] = "c" * 40
+        self.assertFalse(self.check())
+
+    def test_ci_missing_explicit_provenance(self):
+        for field in ("head_sha", "event", "repository", "path", "pull_requests"):
+            with self.subTest(field=field):
+                value = self.runs[0].pop(field)
+                try:
+                    self.assertFalse(self.check())
+                finally:
+                    self.runs[0][field] = value
+
+    def test_ci_associated_with_another_pr(self):
+        self.runs[0]["pull_requests"][0]["number"] = 245
+        self.assertFalse(self.check())
+
+    def test_ci_workflow_path_mismatch(self):
+        self.runs[0]["path"] = ".github/workflows/untrusted.yml"
+        self.assertFalse(self.check())
+
+    def test_same_run_cannot_supply_two_gates(self):
+        self.runs[1]["id"] = self.runs[0]["id"]
         self.assertFalse(self.check())

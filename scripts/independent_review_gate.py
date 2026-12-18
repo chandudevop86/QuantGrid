@@ -10,24 +10,42 @@ from scripts.independent_review_contract import GATES, validate_review
 from scripts.independent_review_provenance import recorded_review_run
 
 
-def review_gate(*, fetch_task, fetch_pr, fetch_runs, reviewer_id,
+REPOSITORY = "chandudevop86/QuantGrid"
+WORKFLOW_PATHS = {
+    "CI": ".github/workflows/ci.yml",
+    "Security": ".github/workflows/security.yml",
+    "CodeQL Advanced": ".github/workflows/codeql.yml",
+    "Ethical Hacker Agent": ".github/workflows/ethical-hacker-agent.yml",
+    "AI readiness validation": ".github/workflows/ai-readiness.yml",
+    "Isolated PostgreSQL Reservation Tests": ".github/workflows/postgres-reservations.yml",
+}
+
+
+def review_gate(*, fetch_task, fetch_pr, fetch_runs, fetch_base, reviewer_id,
                 reviewer_prompt_sha256, executive_chat_id, head, base, pr):
     """Retrieve fresh records using executive-owned service adapters.
 
     fetch_task(id) returns the normalized automation task from Automations peek.
     fetch_pr(number) returns the normalized GitHub PR metadata.
-    fetch_runs(head) queries GitHub workflow runs for that exact head and
-    pull_request event. The connector may omit head/event in its response.
-    All three adapters must raise on retrieval errors and must not cache.
+    fetch_runs(head) returns raw GitHub workflow runs with explicit PR, base,
+    head, event, repository and path metadata. A compact status-only response
+    is insufficient. fetch_base(ref) reads the live target branch SHA via
+    GitHub's ref endpoint; the PR snapshot alone can contain an older base.
+    All adapters must raise on retrieval errors and must not cache.
     A True result is evidence validation only, never permission to merge.
     """
     def matches(snapshot):
         return (snapshot.get("number") == pr and snapshot.get("state") == "open"
                 and snapshot.get("head_sha") == head
-                and snapshot.get("base_sha") == base)
+                and snapshot.get("base_sha") == base
+                and snapshot.get("head_repo_full_name") == REPOSITORY
+                and isinstance(snapshot.get("base"), str)
+                and bool(snapshot["base"])
+                and fetch_base(snapshot["base"]) == base)
 
     try:
-        if not matches(fetch_pr(pr)):
+        initial = fetch_pr(pr)
+        if not matches(initial):
             return False
         task = fetch_task(reviewer_id)
         prompt = task.get("prompt")
@@ -51,6 +69,7 @@ def review_gate(*, fetch_task, fetch_pr, fetch_runs, reviewer_id,
             return False
         review = matching[0]
         gates = {}
+        run_ids = set()
         for run in fetch_runs(head):
             name = run.get("name")
             if name not in GATES:
@@ -59,17 +78,33 @@ def review_gate(*, fetch_task, fetch_pr, fetch_runs, reviewer_id,
             # never silently select a success over another failed attempt.
             if (name in gates or run.get("status") != "completed"
                     or run.get("conclusion") != "success"
-                    or run.get("head_sha", head) != head
-                    or run.get("event", "pull_request") != "pull_request"
-                    or type(run.get("id")) is not int or run["id"] <= 0):
+                    or run.get("head_sha") != head
+                    or run.get("event") != "pull_request"
+                    or run.get("repository", {}).get("full_name") != REPOSITORY
+                    or run.get("path") != WORKFLOW_PATHS[name]
+                    or type(run.get("id")) is not int or run["id"] <= 0
+                    or run["id"] in run_ids):
                 return False
+            associated = run.get("pull_requests")
+            if not isinstance(associated, list):
+                return False
+            links = [link for link in associated if link.get("number") == pr]
+            if len(links) != 1:
+                return False
+            link = links[0]
+            if (link.get("head", {}).get("sha") != head
+                    or link.get("base", {}).get("sha") != base
+                    or link.get("base", {}).get("ref") != initial["base"]):
+                return False
+            run_ids.add(run["id"])
             gates[name] = dict(head=head, conclusion="success")
         trusted = dict(run_id=record["run_id"], head=head, base=base, pr=pr,
                        independent=True, read_only=True)
         # Here read_only refers to the pinned instruction scope, not permissions.
         return (validate_review(review, head=head, base=base, pr=pr,
                                 trusted_run=trusted, gates=gates)
-                and matches(fetch_pr(pr)))
+                and matches(final := fetch_pr(pr))
+                and final["base"] == initial["base"])
     except Exception:
         # Unavailable or malformed trusted evidence must never authorize release.
         return False
