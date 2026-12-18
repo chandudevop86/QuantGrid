@@ -54,44 +54,60 @@ export function OperationsStatusProvider({ children }: { children: React.ReactNo
 
     let active = true;
     let fallbackId: number | null = null;
-    const socket = createSocket();
+    let socket: ReturnType<typeof createSocket> | null = null;
     const poll = () => { if (active) void refresh(); };
     const startFallback = () => {
-      if (fallbackId !== null) return;
+      if (!active || fallbackId !== null) return;
       setSocketStatus("polling");
       fallbackId = window.setInterval(poll, 15000);
     };
 
     setLoading(true);
     poll();
-    socket.onopen = () => {
-      setSocketStatus("online");
-      if (fallbackId !== null) window.clearInterval(fallbackId);
-      fallbackId = null;
-    };
-    socket.onmessage = (event) => {
-      try {
-        const message = JSON.parse(event.data);
-        if (message?.type === "dashboard_status" && message?.payload) {
-          setOperations(message.payload);
-          setError(null);
-          setLoading(false);
+    try {
+      const connection = createSocket();
+      socket = connection;
+      connection.onopen = () => {
+        if (!active) return;
+        setSocketStatus("online");
+        if (fallbackId !== null) window.clearInterval(fallbackId);
+        fallbackId = null;
+      };
+      connection.onmessage = (event) => {
+        if (!active) return;
+        try {
+          const message = JSON.parse(event.data);
+          if (message?.type === "dashboard_status" && message?.payload) {
+            setOperations(message.payload);
+            setError(null);
+            setLoading(false);
+          }
+        } catch {
+          setError("Received an invalid dashboard status update.");
         }
-      } catch {
-        setError("Received an invalid dashboard status update.");
-      }
-    };
-    socket.onerror = () => socket.close();
-    socket.onclose = () => {
-      if (!active) return;
-      setSocketStatus("offline");
+      };
+      connection.onerror = () => {
+        if (!active) return;
+        startFallback();
+        try { connection.close(); } catch { /* HTTP polling remains active. */ }
+      };
+      connection.onclose = () => {
+        if (!active) return;
+        startFallback();
+      };
+    } catch {
+      // A blocked/invalid WebSocket must not crash the authenticated React tree.
+      // The initial HTTP request is already running; keep the normal polling path.
       startFallback();
-    };
+    }
 
     return () => {
       active = false;
       if (fallbackId !== null) window.clearInterval(fallbackId);
-      socket.close();
+      if (socket) {
+        socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+        try { socket.close(); } catch { /* The retired socket is no longer used. */ }
+      }
     };
   }, [authenticated]);
 
