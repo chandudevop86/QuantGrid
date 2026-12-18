@@ -325,3 +325,31 @@ def test_shared_ingestion_outage_reaches_watchdog_and_recovers(monkeypatch):
         "name": "backend_api", "ok": False, "reason": "unhealthy_services:market_data"}
     assert publish_ingestion_outcome("NIFTY", "1m", True)
     assert module.api_status()["ok"] is True
+
+
+def test_scanner_pending_deadline_fails_closed_after_opening_window(monkeypatch, tmp_path):
+    module = _load()
+    path = tmp_path / "progress.json"
+    monkeypatch.setenv("QUANTGRID_WORKER_PROGRESS_FILE", str(path))
+    monkeypatch.setenv("QUANTGRID_WATCHDOG_SCAN_STALE_SECONDS", "300")
+    now = datetime.fromisoformat("2026-12-18T03:45:30+00:00")
+    deadline = datetime.fromisoformat("2026-12-18T03:47:00+00:00")
+    progress = {
+        "started_at": (now - timedelta(hours=1)).isoformat(),
+        "last_progress_at": now.isoformat(), "auto_paper_enabled": True,
+        "last_scan_completed_at": now.isoformat(), "last_scan_status": "opening_bar_pending",
+        "opening_pending_until": deadline.isoformat(), "holidays": "",
+    }
+    path.write_text(json.dumps(progress))
+    assert module.scanner_status(now=now) == {
+        "name": "auto_paper_scanner", "ok": True, "reason": "opening_bar_pending",
+    }
+    assert module.scanner_status(now=deadline)["ok"] is False
+    for bad in (None, "invalid", "2026-12-18T09:17:00", "2026-12-18T03:55:00+00:00"):
+        progress["opening_pending_until"] = bad
+        path.write_text(json.dumps(progress))
+        assert module.scanner_status(now=now)["ok"] is False
+
+    progress.update(last_scan_status="degraded", opening_pending_until=deadline.isoformat())
+    path.write_text(json.dumps(progress))
+    assert module.scanner_status(now=now)["reason"] == "scan_failed"

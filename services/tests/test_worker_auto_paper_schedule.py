@@ -389,3 +389,75 @@ def test_ingestion_failed_publication_prevents_provider_fetch(monkeypatch):
     monkeypatch.setattr(worker, "get_market_data_service", lambda: SimpleNamespace(get_candles=lambda *a, **k: pytest.fail("unsafe fetch")))
     monkeypatch.setattr(worker, "publish_ingestion_outcome", lambda *args: False)
     worker._run_candle_ingestion()
+
+
+def test_periodic_scan_opening_pending_requires_verified_ingestion_and_expires(monkeypatch):
+    from Backend.application.market_data_readiness import stored_market_data_readiness
+    from Backend.application.redis_service import redis_service
+
+    opening = datetime.fromisoformat("2026-12-18T09:15:00+05:30")
+    clock = opening + timedelta(seconds=25)
+    timestamp = "2026-12-17T15:29:00+05:30"
+    outcome = {"healthy": True}
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock.astimezone(tz) if tz else clock.replace(tzinfo=None)
+
+    monkeypatch.setattr(worker, "datetime", Clock)
+    monkeypatch.setattr(worker, "_LAST_AUTO_PAPER_CANDLE", {})
+    monkeypatch.setattr(worker, "_LAST_AUTO_PAPER_INSUFFICIENT", {})
+    monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
+    monkeypatch.setattr(worker, "_auto_paper_symbols", lambda: ["NIFTY"])
+    monkeypatch.setattr(worker, "latest_candles", lambda *args: [{"timestamp": timestamp}])
+    monkeypatch.setattr(worker, "stored_market_data_readiness", lambda stamp: stored_market_data_readiness(stamp, now=clock))
+    monkeypatch.setattr(redis_service, "get_json", lambda key: outcome)
+    monkeypatch.setattr(worker, "_run_auto_paper_job", lambda payload: pytest.fail("unsafe opening scan"))
+    monkeypatch.setenv("QUANTGRID_FEED_DELAY_TOLERANCE_SECONDS", "60")
+    monkeypatch.setenv("QUANTGRID_CANDLE_REJECT_SECONDS", "300")
+
+    pending = worker._run_periodic_auto_paper()
+    assert pending["status"] == "opening_bar_pending"
+    assert pending["symbols"]["NIFTY"]["status"] == "opening_bar_pending"
+    assert pending["opening_pending_until"] == "2026-12-18T03:47:00+00:00"
+    assert worker._LAST_AUTO_PAPER_CANDLE == {}
+
+    for outcome in ({"healthy": False}, None, {"healthy": 1}):
+        failed = worker._run_periodic_auto_paper()
+        assert failed["status"] == "partial_failure"
+        assert failed["symbols"]["NIFTY"]["status"] == "stale_candle"
+        assert "opening_pending_until" not in failed
+
+    outcome = {"healthy": True}
+    clock = opening + timedelta(minutes=2)
+    assert worker._run_periodic_auto_paper()["status"] == "partial_failure"
+    assert worker._LAST_AUTO_PAPER_CANDLE == {}
+
+    timestamp = "2026-12-18T09:15:00+05:30"
+    calls = []
+    def scan(payload):
+        calls.append(payload["symbol"])
+        return {"status": "no_trade", "candles_analyzed": 30}
+    monkeypatch.setattr(worker, "_run_auto_paper_job", scan)
+    assert worker._run_periodic_auto_paper()["status"] == "completed"
+    assert worker._run_periodic_auto_paper()["symbols"]["NIFTY"]["status"] == "already_scanned"
+    assert calls == ["NIFTY"]
+
+
+def test_periodic_scan_opening_pending_cannot_mask_another_symbol_failure(monkeypatch):
+    monkeypatch.setattr(worker, "get_market_session", lambda: SimpleNamespace(market_live=True))
+    monkeypatch.setattr(worker, "_auto_paper_symbols", lambda: ["NIFTY", "BANKNIFTY"])
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(worker, "latest_candles", lambda symbol, *args: [{"timestamp": now.isoformat()}] if symbol == "NIFTY" else [])
+    monkeypatch.setattr(worker, "stored_market_data_readiness", lambda stamp: {
+        "healthy": True, "execution_fresh": False, "reason": "opening_bar_pending",
+        "opening_pending_until": (now + timedelta(seconds=30)).isoformat(),
+    })
+    monkeypatch.setattr(worker, "apply_ingestion_outcome", lambda readiness, *args: readiness)
+    monkeypatch.setattr(worker, "_run_auto_paper_job", lambda payload: pytest.fail("unsafe opening scan"))
+    result = worker._run_periodic_auto_paper()
+    assert result["status"] == "partial_failure"
+    assert result["symbols"]["NIFTY"]["status"] == "opening_bar_pending"
+    assert result["symbols"]["BANKNIFTY"]["status"] == "no_market_data"
+    assert "opening_pending_until" not in result

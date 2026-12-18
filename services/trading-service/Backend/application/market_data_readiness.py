@@ -81,6 +81,7 @@ def stored_market_data_readiness(
                 "healthy": True,
                 "execution_fresh": False,
                 "reason": "opening_bar_pending",
+                "opening_pending_until": (opening + timedelta(seconds=opening_window)).astimezone(timezone.utc).isoformat(),
                 "max_live_age_seconds": max_age,
             }
         return base | {
