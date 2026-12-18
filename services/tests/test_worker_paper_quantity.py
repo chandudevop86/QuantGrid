@@ -70,7 +70,7 @@ def test_auto_paper_diagnostics_count_rejections_separately(monkeypatch, caplog)
     analysis = {"signals": [{}], "trades": [
         {"status": "no_trade", "reason": "quantity_below_one_lot"},
     ]}
-    monkeypatch.setattr(worker, "run_live_analysis", lambda payload: analysis)
+    monkeypatch.setattr(worker, "run_live_analysis", lambda payload, **kwargs: analysis)
 
     with caplog.at_level("INFO"):
         result = worker._run_auto_paper_job({"symbol": "NIFTY", "strategies": ["breakout"]})
@@ -88,9 +88,14 @@ def test_auto_paper_diagnostics_exclude_replayed_fills(monkeypatch, caplog):
         {"status": "paper_simulated", "paper_trade_id": 2, "replayed": True},
         {"status": "no_trade", "reason": "blocked"},
     ]}
-    monkeypatch.setattr(worker, "run_live_analysis", lambda payload: analysis)
+    def run_analysis(payload, *, snapshot):
+        assert isinstance(snapshot, dict)
+        return analysis
+
+    monkeypatch.setattr(worker, "run_live_analysis", run_analysis)
     with caplog.at_level("INFO"):
-        worker._run_auto_paper_job({"symbol": "NIFTY", "strategies": ["breakout"]})
+        result = worker._run_auto_paper_job({"symbol": "NIFTY", "strategies": ["breakout"]})
+    assert result is analysis
     assert "persisted_paper_trades=1 no_trade=1" in caplog.text
 
 
