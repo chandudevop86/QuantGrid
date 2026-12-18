@@ -156,6 +156,16 @@ def _check_dhan_profile(credentials: dict[str, str | None], *, timeout: float) -
             client_id=client_id,
         )
 
+    # A token can expire while the profile request is in flight.
+    if _jwt_expired(access_token):
+        return _base_status(
+            connected=False,
+            authenticated=False,
+            error="token_expired",
+            message="Dhan access token is expired. Generate a fresh session token.",
+            client_id=client_id,
+        )
+
     status = _base_status(
         connected=True,
         authenticated=True,
