@@ -125,7 +125,7 @@ class MarketDataService:
         self._assert_provider_allowed(mode)
         limit = max(1, min(int(limit), 5000))
         minimum = min(limit, 30) if period in {"5d", "7d"} else 1
-        key = self._cache_key("candles-v2", mode, symbol.upper(), interval, period, str(limit))
+        key = self._cache_key("candles-v3", mode, symbol.upper(), interval, period, str(limit))
         cached = self._cache_get(key)
         if cached and len(cached.get("candles", [])) >= minimum:
             observe_market_data_cache(self.provider.provider_name, "candles", True)

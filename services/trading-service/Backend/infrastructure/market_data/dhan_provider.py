@@ -298,6 +298,12 @@ class DhanProvider(EnvConfiguredProvider):
         except (TypeError, ValueError, OverflowError, OSError):
             raise MarketDataProviderError("Dhan historical response malformed.") from None
         candles = [row for row in candles if _valid_ohlc(row)]
+        if normalized_interval == "1m" and str(symbol).strip().upper() in INDEX_SPOT_SYMBOLS:
+            # The request's to_date is frozen before the network call. A bar
+            # forming at that instant must never become a completed candle
+            # simply because the response or cache is consumed a minute later.
+            from Backend.application.market_data_store import _aligned_candles_for_storage
+            candles = _aligned_candles_for_storage(candles, "1m", symbol=symbol, now=now)
         if not candles:
             raise MarketDataProviderError("Dhan historical response contained no usable candles.")
         self.mark_fetch()
