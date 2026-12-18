@@ -243,3 +243,41 @@ def test_closing_bar_pending_requires_verified_ingestion_lease(monkeypatch):
                                          now=close + timedelta(seconds=120), settings=settings)
     monkeypatch.setattr(redis_service, "get_json", lambda key: {"healthy": True})
     assert not apply_ingestion_outcome(stale, "NIFTY", "1m")["healthy"]
+
+
+def test_production_ingestion_readiness_requires_independent_fence(tmp_path, monkeypatch):
+    from Backend.application.market_data_readiness import (
+        publish_ingestion_outcome, apply_ingestion_outcome,
+    )
+    from Backend.application.redis_service import redis_service
+
+    monkeypatch.setenv("QUANTGRID_ENV", "production")
+    monkeypatch.setenv("QUANTGRID_INGESTION_FENCE_DIR", str(tmp_path))
+    records = {}
+    fail = [False]
+
+    def write(key, record, *, ttl_seconds):
+        if fail[0]:
+            return False
+        records[key] = dict(record)
+        return True
+
+    monkeypatch.setattr(redis_service, "get_json", records.get)
+    monkeypatch.setattr(redis_service, "set_json", write)
+    live = {"healthy": True, "execution_fresh": True, "market_live": True}
+    old = "a" * 32
+    new = "b" * 32
+    assert publish_ingestion_outcome("NIFTY", "1m", False, old)
+    assert publish_ingestion_outcome("NIFTY", "1m", True, old)
+    assert apply_ingestion_outcome(live, "NIFTY", "1m")["execution_fresh"]
+    fail[0] = True
+    assert not publish_ingestion_outcome("NIFTY", "1m", False, new)
+    assert records["quantgrid:ingestion:outcome:v3:NIFTY:1m"]["healthy"]
+    result = apply_ingestion_outcome(live, "NIFTY", "1m")
+    assert result["execution_fresh"] is False
+    assert result["healthy"] is False
+    assert result["reason"] == "provider_ingestion_failed"
+    fail[0] = False
+    assert publish_ingestion_outcome("NIFTY", "1m", False, new)
+    assert publish_ingestion_outcome("NIFTY", "1m", True, new)
+    assert apply_ingestion_outcome(live, "NIFTY", "1m")["execution_fresh"]

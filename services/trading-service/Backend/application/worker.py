@@ -10,6 +10,7 @@ import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Callable
+from uuid import uuid4
 
 
 from Backend.application.broker_reconciliation import reconcile_broker_state
@@ -302,7 +303,8 @@ def _run_candle_ingestion():
 
     for symbol in symbols:
         # Invalidate the previous success before attempting a new ingestion.
-        if not publish_ingestion_outcome(symbol, interval, False):
+        attempt_id = uuid4().hex
+        if not publish_ingestion_outcome(symbol, interval, False, attempt_id):
             logger.error("candle_ingestion_publication_failed symbol=%s interval=%s", symbol, interval)
             continue
 
@@ -314,7 +316,6 @@ def _run_candle_ingestion():
                 limit=_candle_history_limit(),
             )
         except MarketDataProviderError as exc:
-            publish_ingestion_outcome(symbol, interval, False)
             logger.warning(
                 "candle_ingestion_provider_error symbol=%s interval=%s error=%s",
                 symbol,
@@ -325,7 +326,6 @@ def _run_candle_ingestion():
 
 
         if response.get("provider_error"):
-            publish_ingestion_outcome(symbol, interval, False)
             logger.warning("candle_ingestion_provider_fallback symbol=%s interval=%s", symbol, interval)
             continue
 
@@ -336,7 +336,6 @@ def _run_candle_ingestion():
 
 
         if not candles:
-            publish_ingestion_outcome(symbol, interval, False)
 
             logger.warning(
                 "candle_ingestion_empty symbol=%s source=%s",
@@ -359,7 +358,10 @@ def _run_candle_ingestion():
         )
 
 
-        if not publish_ingestion_outcome(symbol, interval, persisted > 0):
+        if persisted <= 0:
+            logger.warning("candle_ingestion_no_accepted_rows symbol=%s interval=%s", symbol, interval)
+            continue
+        if not publish_ingestion_outcome(symbol, interval, True, attempt_id):
             logger.error("candle_ingestion_publication_failed symbol=%s interval=%s", symbol, interval)
             continue
         logger.info(

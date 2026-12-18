@@ -113,8 +113,13 @@ def stored_market_data_readiness(
     }
 
 
-def publish_ingestion_outcome(symbol: str, interval: str, healthy: bool) -> bool:
+def publish_ingestion_outcome(symbol: str, interval: str, healthy: bool, attempt_id: str | None = None) -> bool:
     from Backend.application.redis_service import redis_service
+    from Backend.application.ingestion_fence import fence_directory, publish_fenced_outcome
+
+    directory = fence_directory()
+    if directory is not None:
+        return publish_fenced_outcome(directory, redis_service, symbol, interval, healthy, attempt_id)
     return redis_service.set_json(
         f"quantgrid:ingestion:outcome:v2:{symbol.upper()}:{interval}",
         {"healthy": healthy}, ttl_seconds=120 if healthy else 86400,
@@ -123,7 +128,12 @@ def publish_ingestion_outcome(symbol: str, interval: str, healthy: bool) -> bool
 
 def apply_ingestion_outcome(readiness: dict, symbol: str, interval: str) -> dict:
     from Backend.application.redis_service import redis_service
-    outcome = redis_service.get_json(f"quantgrid:ingestion:outcome:v2:{symbol.upper()}:{interval}")
+    from Backend.application.ingestion_fence import fence_directory, read_fenced_outcome
+
+    directory = fence_directory()
+    outcome = (read_fenced_outcome(directory, redis_service, symbol, interval)
+               if directory is not None else
+               redis_service.get_json(f"quantgrid:ingestion:outcome:v2:{symbol.upper()}:{interval}"))
     if isinstance(outcome, dict) and outcome.get("healthy") is False:
         return readiness | {"healthy": False, "execution_fresh": False, "reason": "provider_ingestion_failed"}
     if not isinstance(outcome, dict) or outcome.get("healthy") is not True:
