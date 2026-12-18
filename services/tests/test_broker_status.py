@@ -222,7 +222,7 @@ def test_dhan_option_chain_status_reports_expiry_success(monkeypatch):
     assert status["expiry_available"] is True
     assert status["expiry"] == "2026-07-30"
 
-def test_trader_cannot_persist_global_dhan_credentials(app_client, monkeypatch):
+def test_trader_cannot_change_global_dhan_credentials(app_client, monkeypatch):
     from Backend.presentation.api import broker_api
     from conftest import make_admin_headers
 
@@ -251,12 +251,15 @@ def test_trader_cannot_persist_global_dhan_credentials(app_client, monkeypatch):
     assert os.environ["QUANTGRID_BROKER_CLIENT_ID"] == "existing-client"
     assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
 
-    allowed = app_client.post(
+    denied_transient = app_client.post(
         "/broker/dhan/login",
         json={"client_id": "1234567890", "access_token": "token-123456789", "persist": False},
         headers=trader_headers,
     )
-    assert allowed.status_code == 200
+    assert denied_transient.status_code == 403
+    assert os.environ["QUANTGRID_BROKER_PROVIDER"] == "existing-provider"
+    assert os.environ["QUANTGRID_BROKER_CLIENT_ID"] == "existing-client"
+    assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
 
 
 def test_broker_upstream_errors_do_not_expose_credentials(monkeypatch):
@@ -332,3 +335,126 @@ def test_profile_cache_uses_one_credential_snapshot(monkeypatch):
     assert dhan_status.cached_dhan_profile()["authenticated"] is True
     assert observed == [old["access_token"], new["access_token"]]
     assert resolver.call_count == 2
+
+
+def test_dhan_login_rejected_candidate_preserves_credentials(tmp_path, monkeypatch):
+    import pytest
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / ".env"
+    original = "QUANTGRID_BROKER_ACCESS_TOKEN=existing-token\n"
+    path.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(broker_api, "_env_file_path", lambda: path)
+    monkeypatch.setenv("QUANTGRID_BROKER_PROVIDER", "dhan")
+    monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "existing-client")
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "existing-token")
+
+    def reject(credentials):
+        assert credentials == {"client_id": "candidate-client", "access_token": "candidate-token"}
+        assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
+        return {"connected": False, "authenticated": False, "error": "invalid_token"}
+
+    monkeypatch.setattr(broker_api, "validate_dhan_credentials", reject)
+    for persist in (True, False):
+        with pytest.raises(HTTPException) as error:
+            broker_api.dhan_login(broker_api.DhanLoginRequest(
+                client_id="candidate-client", access_token="candidate-token", persist=persist
+            ), _role="admin")
+        assert error.value.status_code == 400
+        assert os.environ["QUANTGRID_BROKER_CLIENT_ID"] == "existing-client"
+        assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
+        assert path.read_text(encoding="utf-8") == original
+
+
+def test_dhan_candidate_validation_does_not_publish(monkeypatch):
+    monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "existing-client")
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "existing-token")
+    monkeypatch.setattr(dhan_status, "urlopen", lambda *args, **kwargs: _FakeResponse())
+    result = dhan_status.validate_dhan_credentials(
+        {"client_id": "1234567890", "access_token": "candidate-token"}
+    )
+    assert result["authenticated"] is True
+    assert os.environ["QUANTGRID_BROKER_CLIENT_ID"] == "existing-client"
+    assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
+
+
+def test_dhan_profile_rejects_token_expiring_during_request(monkeypatch):
+    clock = [100]
+    payload = base64.urlsafe_b64encode(json.dumps({"exp": 101}).encode()).rstrip(b"=").decode()
+    monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "1234567890")
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", f"header.{payload}.sig")
+    monkeypatch.setattr(dhan_status.time, "time", lambda: clock[0])
+    monkeypatch.setattr(dhan_status, "_PROFILE_CACHE",
+                        {"key": None, "expires_at": 0.0, "status": None})
+
+    def response(*args, **kwargs):
+        clock[0] = 101
+        return _FakeResponse()
+
+    monkeypatch.setattr(dhan_status, "urlopen", response)
+    status = dhan_status.cached_dhan_profile()
+    assert status["authenticated"] is False
+    assert status["connected"] is False
+    assert status["error"] == "token_expired"
+    assert status["paper_only"] is True
+
+
+def test_dhan_env_atomic_write_failure_preserves_original(tmp_path, monkeypatch):
+    import pytest
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / ".env"
+    path.write_text("EXISTING=value\n", encoding="utf-8")
+
+    def fail_replace(*args):
+        raise OSError("simulated replacement failure")
+
+    monkeypatch.setattr(broker_api.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="simulated replacement failure"):
+        broker_api._write_env_values(path, {"NEW_KEY": "new-value"})
+    assert path.read_text(encoding="utf-8") == "EXISTING=value\n"
+    assert set(p.name for p in tmp_path.iterdir()) == {".env", ".env.lock"}
+
+
+def test_dhan_env_concurrent_updates_preserve_values_and_permissions(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from stat import S_IMODE
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / ".env"
+    path.write_text("# existing\nEXISTING=value\n", encoding="utf-8")
+    path.chmod(0o644)
+    barrier = Barrier(8)
+
+    def update(index):
+        barrier.wait(timeout=15)
+        broker_api._write_env_values(path, {f"KEY_{index}": str(index)})
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(update, range(8)))
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert "# existing" in lines
+    assert "EXISTING=value" in lines
+    assert all(f"KEY_{i}={i}" in lines for i in range(8))
+    assert S_IMODE(path.stat().st_mode) == 0o600
+    assert S_IMODE((tmp_path / ".env.lock").stat().st_mode) == 0o600
+
+
+def test_dhan_login_rejects_configuration_line_injection(monkeypatch):
+    import pytest
+    from Backend.presentation.api import broker_api
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Invalid candidate must not reach validation or persistence")
+
+    monkeypatch.setattr(broker_api, "validate_dhan_credentials", unexpected)
+    monkeypatch.setattr(broker_api, "_write_env_values", unexpected)
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "existing-token")
+    for value in ("candidate\nOTHER_SETTING=true", "candidate\rOTHER_SETTING=true", "candidate\x00suffix", "   "):
+        with pytest.raises(HTTPException) as error:
+            broker_api.dhan_login(broker_api.DhanLoginRequest(
+                client_id="candidate-client", access_token=value, persist=True
+            ), _role="admin")
+        assert error.value.status_code == 400
+        assert os.environ["QUANTGRID_BROKER_ACCESS_TOKEN"] == "existing-token"
