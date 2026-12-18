@@ -100,6 +100,7 @@ def _generate_paper_trades(signals: list[StrategySignal]) -> list[dict[str, Any]
             "source": "auto_signal",
             "order": _serialize_order(order),
             "paper_trade_id": saved["id"],
+            "replayed": saved.get("replayed", False),
         })
     return trades
 
@@ -233,7 +234,7 @@ def run_live_analysis(payload: LiveAnalysisPayload) -> dict[str, Any]:
     logger.info(
         "Live analysis generated signals=%s persisted_paper_trades=%s no_trade=%s no_trade_reasons=%s for %s/%s",
         len(serialized_signals),
-        sum(trade.get("status") == "paper_simulated" for trade in auto_trades),
+        sum(trade.get("status") == "paper_simulated" and not trade.get("replayed") for trade in auto_trades),
         sum(trade.get("status") == "no_trade" for trade in auto_trades),
         [trade.get("reason") for trade in auto_trades if trade.get("status") == "no_trade"],
         payload.symbol.upper(),

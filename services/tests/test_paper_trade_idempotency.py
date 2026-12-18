@@ -52,6 +52,8 @@ def test_same_strategy_symbol_and_signal_time_is_idempotent(monkeypatch):
     second = paper_trade_store.create_paper_trade(payload)
 
     assert second["id"] == first["id"]
+    assert first["replayed"] is False
+    assert second["replayed"] is True
 
     with engine.connect() as connection:
         trade_count = connection.execute(
@@ -120,3 +122,52 @@ def test_different_signal_times_create_distinct_paper_trades(monkeypatch):
     )
 
     assert second["id"] != first["id"]
+
+
+def test_real_postgres_concurrent_paper_trade_replay(monkeypatch):
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from uuid import uuid4
+
+    import pytest
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from Backend.core import database
+    from Backend.application import paper_trade_store
+    from Backend.domain.trading_store_models import PaperTradeRecord, TradeJournalRecord
+
+    url = os.getenv("QUANTGRID_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("isolated PostgreSQL test database required")
+    engine = create_engine(url)
+    assert engine.dialect.name == "postgresql"
+    strategy = "replay-" + uuid4().hex
+    try:
+        PaperTradeRecord.__table__.create(engine, checkfirst=True)
+        TradeJournalRecord.__table__.create(engine, checkfirst=True)
+        monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=engine))
+        payload = {"strategy": strategy, "symbol": "BANKNIFTY", "side": "BUY",
+                   "entry": 100, "stop_loss": 95, "target": 110,
+                   "signal_time": "2026-09-28T10:00:00+00:00"}
+        # Exercise the real SQLAlchemy persistence path without initializing unrelated stores.
+        monkeypatch.setattr(paper_trade_store, "init_paper_trade_store", lambda: None)
+        monkeypatch.setattr(paper_trade_store, "_use_sqlite", lambda: False)
+        barrier = Barrier(8)
+
+        def attempt(_):
+            barrier.wait(timeout=15)
+            return paper_trade_store.create_paper_trade(payload)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            rows = list(pool.map(attempt, range(8)))
+        assert len({row["id"] for row in rows}) == 1
+        assert sum(not row["replayed"] for row in rows) == 1
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT count(*) FROM paper_trades WHERE strategy=:s"), {"s": strategy}).scalar_one() == 1
+            assert conn.execute(text("SELECT count(*) FROM trade_journal WHERE strategy=:s"), {"s": strategy}).scalar_one() == 1
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM trade_journal WHERE strategy=:s"), {"s": strategy})
+            conn.execute(text("DELETE FROM paper_trades WHERE strategy=:s"), {"s": strategy})
+        engine.dispose()

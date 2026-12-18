@@ -223,3 +223,30 @@ def test_stop_loss_gap_uses_actual_bid_and_closes_once(execution, direction):
     rows = list_option_positions(execution.path)
     assert len(rows) == 1
     assert rows[0]["status"] == "closed"
+
+
+def test_concurrent_signal_replays_one_durable_option_fill(execution, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    import sqlite3
+
+    barrier = Barrier(8)
+    original = service.record_verified_paper_buy
+
+    def synchronized_record(*args, **kwargs):
+        barrier.wait(timeout=15)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service, "record_verified_paper_buy", synchronized_record)
+
+    def attempt(_):
+        return service.execute_option_paper(execution.signal, capital=100000, risk_pct=1, rr_ratio=2)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(attempt, range(8)))
+    assert all(row["status"] == "paper_simulated" for row in results)
+    assert len({row["paper_trade_id"] for row in results}) == 1
+    assert sum(not row["replayed"] for row in results) == 1
+    with sqlite3.connect(execution.path) as db:
+        for table in ("option_paper_orders", "option_paper_positions", "option_paper_audit"):
+            assert db.execute("SELECT count(*) FROM " + table).fetchone()[0] == 1

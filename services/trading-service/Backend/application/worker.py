@@ -481,7 +481,7 @@ def _run_auto_paper_job(
                 len(analysis.get("signals", [])),
                 len(analysis.get("rejected_signals", [])),
                 len(analysis.get("stale_signals", [])),
-                sum(trade.get("status") == "paper_simulated" for trade in analysis.get("trades", [])),
+                sum(trade.get("status") == "paper_simulated" and not trade.get("replayed") for trade in analysis.get("trades", [])),
                 sum(trade.get("status") == "no_trade" for trade in analysis.get("trades", [])),
                 [trade.get("reason") for trade in analysis.get("trades", []) if trade.get("status") == "no_trade"],
                 [trade.get("paper_trade_id") for trade in analysis.get("trades", []) if trade.get("status") == "paper_simulated"],

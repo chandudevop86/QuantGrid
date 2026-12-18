@@ -100,6 +100,14 @@ jobs:
         run: |
           PYTHONPATH=services/trading-service:services/tests:. \
             python -m pytest -q --timeout=60 services/tests/options
+      - name: Mandatory NIFTY concurrent paper replay
+        env:
+          QUANTGRID_ENV: local
+          QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
+          QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
+        run: |
+          PYTHONPATH=services/trading-service:services/tests:. \
+            python -m pytest -v -rs -o addopts='' --timeout=60 services/tests/options/test_auto_option_paper_execution.py::test_concurrent_signal_replays_one_durable_option_fill
       - name: Backtest positive-trade parity
         env:
           QUANTGRID_ENV: local

@@ -78,3 +78,32 @@ def test_auto_paper_diagnostics_count_rejections_separately(monkeypatch, caplog)
     assert result is analysis
     assert "persisted_paper_trades=0 no_trade=1" in caplog.text
     assert "quantity_below_one_lot" in caplog.text
+
+
+def test_auto_paper_diagnostics_exclude_replayed_fills(monkeypatch, caplog):
+    from Backend.application import worker
+
+    analysis = {"signals": [], "trades": [
+        {"status": "paper_simulated", "paper_trade_id": 1, "replayed": False},
+        {"status": "paper_simulated", "paper_trade_id": 2, "replayed": True},
+        {"status": "no_trade", "reason": "blocked"},
+    ]}
+    monkeypatch.setattr(worker, "run_live_analysis", lambda payload: analysis)
+    with caplog.at_level("INFO"):
+        worker._run_auto_paper_job({"symbol": "NIFTY", "strategies": ["breakout"]})
+    assert "persisted_paper_trades=1 no_trade=1" in caplog.text
+
+
+def test_worker_propagates_persisted_replay_flag(monkeypatch):
+    from Backend.application import live_analysis_worker as worker
+
+    signal = StrategySignal(
+        strategy_name="breakout", symbol="NIFTY", side="BUY",
+        entry_price=100.0, stop_loss=95.0, target_price=110.0,
+        signal_time=datetime.fromisoformat("2026-05-22T10:00:00+05:30"),
+        metadata={"quantity": 65},
+    )
+    monkeypatch.setattr(worker, "create_paper_trade", lambda payload: {"id": 123, "replayed": True})
+    trade = worker._generate_paper_trades([signal])[0]
+    assert trade["paper_trade_id"] == 123
+    assert trade["replayed"] is True
