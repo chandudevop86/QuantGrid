@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useUiMode } from "../hooks/useUiMode";
 
@@ -22,35 +22,72 @@ export default function DhanLogin() {
     return "Check";
   })();
 
-  const loadStatus = async () => {
+  const shared = status?.shared_credentials === true;
+  const generation = useRef(0);
+  const checking = useRef(false);
+  const submitting = useRef(false);
+  const [statusFailed, setStatusFailed] = useState(false);
+
+  const loadStatus = useCallback(async () => {
+    if (checking.current || submitting.current || document.hidden) return;
+    checking.current = true;
+    const current = generation.current;
     try {
       const data = await api.brokerStatus();
+      if (current !== generation.current) return;
       setStatus(data);
+      setStatusFailed(false);
     } catch {
-      setStatus(null);
+      if (current === generation.current) setStatusFailed(true);
+    } finally {
+      if (current === generation.current) checking.current = false;
     }
-  };
+  }, []);
 
   useEffect(() => {
     void loadStatus();
-  }, []);
+    return () => {
+      generation.current++;
+      checking.current = false;
+    };
+  }, [loadStatus]);
+
+  useEffect(() => {
+    const refresh = () => void loadStatus();
+    if (shared || !status) document.addEventListener("visibilitychange", refresh);
+    const timer = shared ? window.setInterval(refresh, 30_000) : undefined;
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      window.clearInterval(timer);
+    };
+  }, [shared, status === null, loadStatus]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
+    const current = ++generation.current;
+    checking.current = false;
     setLoading(true);
     setError(null);
     try {
       const result = await api.dhanLogin({
         client_id: clientId.trim(),
         access_token: accessToken.trim(),
-        persist,
+        persist: shared || persist,
       });
+      if (current !== generation.current) return;
+      setStatusFailed(false);
       setStatus(result);
       setAccessToken("");
     } catch (err: any) {
+      if (current !== generation.current) return;
       setError(err?.response?.data?.detail ?? err?.message ?? "Dhan login failed.");
     } finally {
-      setLoading(false);
+      if (current === generation.current) {
+        submitting.current = false;
+        setLoading(false);
+      }
     }
   };
 
@@ -60,6 +97,11 @@ export default function DhanLogin() {
         <h1>Dhan Login</h1>
         <p>Connect Dhan credentials for broker status checks. Execution remains paper-only.</p>
       </div>
+
+      {shared && (
+        <p>QuantGrid automatically reads shared Dhan credentials on the server. Masked status refreshes every 30 seconds while this page is visible. An expired token must be replaced manually.</p>
+      )}
+      {statusFailed && <div role="alert">Unable to refresh broker status. Displayed information may be outdated.</div>}
 
       <div className="metric-grid">
         <div className="metric-card">
@@ -95,6 +137,7 @@ export default function DhanLogin() {
             <span>Client ID</span>
             <input
               value={clientId}
+              autoComplete="off"
               onChange={(event) => setClientId(event.target.value)}
               placeholder="Dhan client ID"
               required
@@ -107,6 +150,7 @@ export default function DhanLogin() {
               onChange={(event) => setAccessToken(event.target.value)}
               placeholder="Dhan access token"
               type="password"
+              autoComplete="new-password"
               required
             />
           </label>
@@ -115,7 +159,8 @@ export default function DhanLogin() {
         <label className="toggle-row">
           <input
             type="checkbox"
-            checked={persist}
+            checked={shared || persist}
+            disabled={shared}
             onChange={(event) => setPersist(event.target.checked)}
           />
           <span>Save to backend .env</span>

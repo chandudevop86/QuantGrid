@@ -607,3 +607,327 @@ def test_dhan_sdk_rejects_expired_credentials(monkeypatch):
     for factory in (dhan_sdk.dhan_sdk_client, dhan_sdk.dhan_market_feed_class):
         with pytest.raises(dhan_sdk.DhanSdkUnavailable, match="token expired"):
             factory()
+
+
+def test_shared_dhan_credentials_follow_atomic_rotation(tmp_path, monkeypatch):
+    from Backend.infrastructure.broker import dhan_status
+    from Backend.presentation.api import broker_api
+    path = tmp_path / "shared.env"
+    monkeypatch.setenv("QUANTGRID_DHAN_SHARED_ENV_FILE", str(path))
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "stale-process-token")
+    def rotate(token):
+        broker_api._write_env_values(path, {"QUANTGRID_BROKER_CLIENT_ID": "123", "QUANTGRID_BROKER_ACCESS_TOKEN": token})
+    rotate("first-token")
+    assert dhan_status.dhan_credentials() == {"client_id": "123", "access_token": "first-token"}
+    rotate("second-token")
+    assert dhan_status.dhan_credentials() == {"client_id": "123", "access_token": "second-token"}
+    path.chmod(0o644)
+    assert dhan_status.dhan_credentials() == {"client_id": None, "access_token": None}
+    path.unlink()
+    assert dhan_status.dhan_credentials() == {"client_id": None, "access_token": None}
+
+
+def test_dhan_renewal_success_and_uncertain_outcome(tmp_path, monkeypatch):
+    import base64
+    import json
+    from Backend.infrastructure.broker.dhan_renewal import renew_once
+    from Backend.infrastructure.broker.dhan_status import _read_shared_credentials
+    from Backend.presentation.api.broker_api import _write_env_values
+    monkeypatch.setenv("QUANTGRID_DHAN_RENEWAL_ENABLED", "true")
+    monkeypatch.setenv("QUANTGRID_DHAN_TOKEN_ORIGIN", "dhan_web")
+    def token(exp):
+        return "header." + base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=") + ".signature"
+    path = tmp_path / "shared.env"
+    old, new = token(2000), token(90000)
+    def reset():
+        _write_env_values(path, {"QUANTGRID_BROKER_CLIENT_ID": "123", "QUANTGRID_BROKER_ACCESS_TOKEN": old})
+    reset()
+    calls = []
+    def request(credentials):
+        calls.append(credentials["client_id"])
+        return {"accessToken": new}
+    def valid(candidate):
+        return {"connected": True, "authenticated": True}
+    assert renew_once(path, request=request, validate=valid, clock=lambda: 1000) == "renewed"
+    assert _read_shared_credentials(str(path))["access_token"] == new
+    assert renew_once(path, request=request, validate=valid, clock=lambda: 1000) == "not_due"
+    reset()
+    def uncertain(credentials):
+        calls.append(credentials["client_id"])
+        raise TimeoutError()
+    assert renew_once(path, request=uncertain, validate=valid, clock=lambda: 1000) == "reconciliation_required"
+    assert renew_once(path, request=request, validate=valid, clock=lambda: 1000) == "reconciliation_required"
+    assert len(calls) == 2
+    assert _read_shared_credentials(str(path))["access_token"] == old
+
+
+def test_dhan_renewal_recovers_replacement_without_second_request(tmp_path, monkeypatch):
+    import base64
+    import json
+    import multiprocessing
+    import fcntl
+    from Backend.infrastructure.broker.dhan_renewal import renew_once
+    from Backend.infrastructure.broker.dhan_status import _read_shared_credentials
+    from Backend.presentation.api import broker_api
+    monkeypatch.setenv("QUANTGRID_DHAN_RENEWAL_ENABLED", "true")
+    monkeypatch.setenv("QUANTGRID_DHAN_TOKEN_ORIGIN", "dhan_web")
+    def token(exp):
+        return "header." + base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=") + ".signature"
+    path = tmp_path / "shared.env"
+    old, new = token(2000), token(90000)
+    broker_api._write_env_values(path, {"QUANTGRID_BROKER_CLIENT_ID": "123", "QUANTGRID_BROKER_ACCESS_TOKEN": old})
+    calls = []
+    def request(credentials):
+        calls.append(1)
+        return {"accessToken": new}
+    def valid(candidate):
+        return {"connected": True, "authenticated": True}
+    def run():
+        return renew_once(path, request=request, validate=valid, clock=lambda: 1000)
+    ctx = multiprocessing.get_context("fork")
+    ready, release = ctx.Event(), ctx.Event()
+    def hold():
+        with path.with_name(path.name + ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            ready.set()
+            release.wait(10)
+    process = ctx.Process(target=hold)
+    process.start()
+    try:
+        assert ready.wait(5)
+        assert run() == "busy"
+        assert calls == []
+    finally:
+        release.set()
+        process.join(5)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+    def fail(*args):
+        raise OSError("simulated publication failure")
+    with monkeypatch.context() as patch:
+        patch.setattr(broker_api, "_write_env_values_locked", fail)
+        assert run() == "reconciliation_required"
+    recovery = path.with_name(path.name + ".renewal-recovery")
+    assert recovery.stat().st_mode & 0o777 == 0o600
+    assert _read_shared_credentials(str(path))["access_token"] == old
+    assert run() == "renewed"
+    assert calls == [1]
+    assert _read_shared_credentials(str(path))["access_token"] == new
+    assert not recovery.exists()
+
+    # A crash/failure clearing the fence must leave the replacement recoverable.
+    broker_api._write_env_values(path, {"QUANTGRID_BROKER_CLIENT_ID": "123", "QUANTGRID_BROKER_ACCESS_TOKEN": old})
+    fence = path.with_name(path.name + ".renewal-pending")
+    original_unlink = type(path).unlink
+
+    def fail_fence(self, *args, **kwargs):
+        if self == fence:
+            raise OSError("simulated fence cleanup failure")
+        return original_unlink(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(path), "unlink", fail_fence)
+        assert run() == "reconciliation_required"
+    assert recovery.exists()
+    assert run() == "renewed"
+    assert calls == [1, 1]
+    assert not recovery.exists()
+    assert not fence.exists()
+
+
+
+def test_shared_dhan_credentials_running_process_adopts_rotation(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / "shared.env"
+    monkeypatch.setenv("QUANTGRID_DHAN_SHARED_ENV_FILE", str(path))
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "stale-process-token")
+
+    def rotate(client, token):
+        broker_api._write_env_values(path, {
+            "QUANTGRID_BROKER_CLIENT_ID": client,
+            "QUANTGRID_BROKER_ACCESS_TOKEN": token,
+        })
+
+    rotate("123", "first-token")
+    code = """
+import sys
+from Backend.infrastructure.broker.dhan_status import dhan_credentials
+assert dhan_credentials() == {"client_id": "123", "access_token": "first-token"}
+print("ready", flush=True)
+assert sys.stdin.readline().strip() == "rotate"
+assert dhan_credentials() == {"client_id": "456", "access_token": "second-token"}
+print("rotated", flush=True)
+assert sys.stdin.readline().strip() == "remove"
+assert dhan_credentials() == {"client_id": None, "access_token": None}
+"""
+    import select
+    with subprocess.Popen(
+        [sys.executable, "-u", "-c", code], env=os.environ.copy(),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True,
+    ) as child:
+        try:
+            assert select.select([child.stdout], [], [], 15)[0]
+            assert child.stdout.readline().strip() == "ready"
+            rotate("456", "second-token")
+            child.stdin.write("rotate\n")
+            child.stdin.flush()
+            assert select.select([child.stdout], [], [], 15)[0]
+            assert child.stdout.readline().strip() == "rotated"
+            path.unlink()
+            child.stdin.write("remove\n")
+            child.stdin.flush()
+            assert child.wait(timeout=15) == 0
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+
+def test_shared_dhan_credentials_match_across_independent_backend_worker_processes(tmp_path, monkeypatch):
+    """Both services must read the same atomic snapshot, never their own stale env."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / "shared-credentials.env"
+    monkeypatch.setenv("QUANTGRID_DHAN_SHARED_ENV_FILE", str(path))
+    monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "stale-parent")
+    monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "stale-parent-token")
+    service_root = Path(__file__).resolve().parents[1] / "trading-service"
+    child_env = os.environ.copy()
+    child_env["PYTHONPATH"] = os.pathsep.join([str(service_root), child_env.get("PYTHONPATH", "")])
+    code = """
+import sys
+from Backend.infrastructure.broker.dhan_status import dhan_credentials
+credentials = dhan_credentials()
+assert credentials == {"client_id": "trusted-account", "access_token": sys.argv[1]}
+"""
+    def verify_both(expected):
+        for role in ("backend", "worker"):
+            process_env = dict(child_env)
+            process_env["QUANTGRID_BROKER_CLIENT_ID"] = f"stale-{role}"
+            process_env["QUANTGRID_BROKER_ACCESS_TOKEN"] = f"stale-{role}-token"
+            subprocess.run(
+                [sys.executable, "-c", code, expected],
+                cwd=service_root, env=process_env, check=True, timeout=15,
+            )
+    for token in ("first-test-token", "rotated-test-token"):
+        broker_api._write_env_values(path, {
+            "QUANTGRID_BROKER_CLIENT_ID": "trusted-account",
+            "QUANTGRID_BROKER_ACCESS_TOKEN": token,
+        })
+        verify_both(token)
+
+    # Missing or unsafe shared state must not reuse process-local credentials.
+    path.chmod(0o644)
+    fail_closed_code = """
+from Backend.infrastructure.broker.dhan_status import dhan_credentials
+assert dhan_credentials() == {"client_id": None, "access_token": None}
+"""
+    subprocess.run([sys.executable, "-c", fail_closed_code],
+                   cwd=service_root, env=child_env, check=True, timeout=15)
+    path.unlink()
+    subprocess.run([sys.executable, "-c", fail_closed_code],
+                   cwd=service_root, env=child_env, check=True, timeout=15)
+
+
+def test_shared_dhan_readiness_tracks_rotation_without_legacy_env(tmp_path, monkeypatch):
+    import base64
+    import json
+    from Backend.core import config
+    from Backend.infrastructure.market_data.dhan_provider import DhanProvider
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / "shared.env"
+    monkeypatch.setenv("QUANTGRID_DHAN_SHARED_ENV_FILE", str(path))
+    monkeypatch.setenv("QUANTGRID_BROKER_PROVIDER", "dhan")
+    for key in ("QUANTGRID_BROKER_CLIENT_ID", "QUANTGRID_BROKER_ACCESS_TOKEN",
+                "DHAN_CLIENT_ID", "DHAN_ACCESS_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(config, "ENV_FILE_LOADED", True)
+    config._cached_settings.cache_clear()
+    provider = DhanProvider()
+
+    def publish(token):
+        broker_api._write_env_values(path, {
+            "QUANTGRID_BROKER_CLIENT_ID": "test-account",
+            "QUANTGRID_BROKER_ACCESS_TOKEN": token,
+        })
+
+    def assert_readiness(expected):
+        assert config.get_settings().broker_configured is expected
+        assert provider.health_check()["configured"] is expected
+        assert provider.health_check()["healthy"] is expected
+        assert config.get_settings().live_trading_enabled is False
+
+    monkeypatch.setenv("QUANTGRID_ENABLE_LIVE_TRADING", "false")
+    try:
+        assert_readiness(False)
+        publish("first-test-token")
+        assert_readiness(True)
+        secret = config.get_settings().auth_secret
+        publish("rotated-test-token")
+        assert_readiness(True)
+        assert config.get_settings().auth_secret == secret
+
+        # A stale environment must not override a missing, unsafe or expired file.
+        monkeypatch.setenv("QUANTGRID_BROKER_CLIENT_ID", "stale-account")
+        monkeypatch.setenv("QUANTGRID_BROKER_ACCESS_TOKEN", "stale-token")
+        encoded = base64.urlsafe_b64encode(json.dumps({"exp": 1}).encode()).decode().rstrip("=")
+        publish(f"header.{encoded}.signature")
+        assert_readiness(False)
+        publish("recovered-test-token")
+        assert_readiness(True)
+        path.chmod(0o644)
+        assert_readiness(False)
+        path.unlink()
+        assert_readiness(False)
+    finally:
+        config._cached_settings.cache_clear()
+
+
+def test_file_only_status_tracks_rotation_without_exposing_secrets(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from Backend.presentation.api import broker_api
+
+    path = tmp_path / "shared.env"
+    monkeypatch.setenv("QUANTGRID_DHAN_SHARED_ENV_FILE", str(path))
+    monkeypatch.delenv("QUANTGRID_BROKER_PROVIDER", raising=False)
+    settings = replace(broker_api.get_settings(), broker_provider=None, broker_configured=False)
+    monkeypatch.setattr(broker_api, "get_settings", lambda: settings)
+    calls = []
+    monkeypatch.setattr(dhan_status, "urlopen", lambda *a, **kw: calls.append(True) or _FakeResponse())
+
+    def publish(token):
+        broker_api._write_env_values(path, {
+            "QUANTGRID_BROKER_CLIENT_ID": "1234567890",
+            "QUANTGRID_BROKER_ACCESS_TOKEN": token,
+        })
+        result = broker_status()
+        assert result["shared_credentials"] is True
+        assert result["real_money_orders_enabled"] is False
+        for secret in (token, "1234567890", str(path)):
+            assert secret not in json.dumps(result)
+        return result
+
+    assert broker_status()["connected"] is False
+    assert publish("synthetic-first")["connected"]
+    expired = base64.urlsafe_b64encode(b'{"exp":1}').decode().rstrip("=")
+    assert publish(f"test.{expired}.test")["error"] == "token_expired"
+    assert publish("synthetic-second")["connected"]
+    assert len(calls) == 2
+    path.unlink()
+    assert broker_status()["connected"] is False
+
+    other = replace(settings, broker_provider="zerodha")
+    monkeypatch.setenv("QUANTGRID_BROKER_PROVIDER", "zerodha")
+    monkeypatch.setattr(broker_api, "get_settings", lambda: other)
+    assert broker_status()["provider"] == "zerodha"

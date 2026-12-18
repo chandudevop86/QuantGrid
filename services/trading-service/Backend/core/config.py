@@ -4,7 +4,7 @@ import functools
 import logging
 import os
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from Backend.core.credential_lock import DHAN_CREDENTIAL_LOCK
@@ -114,9 +114,24 @@ def ensure_env_loaded() -> None:
     ENV_FILE_LOADED = True
 
 
+def _with_shared_dhan_readiness(settings: Settings) -> Settings:
+    # Keep static settings (including the signing secret) cached. Shared broker
+    # readiness is dynamic and must never inherit stale process credentials.
+    if not os.getenv("QUANTGRID_DHAN_SHARED_ENV_FILE"):
+        return settings
+    if settings.broker_provider not in (None, "dhan"):
+        return settings
+    from Backend.infrastructure.broker.dhan_status import dhan_credentials, _jwt_expired
+
+    snapshot = dhan_credentials()
+    token = snapshot["access_token"]
+    configured = bool(snapshot["client_id"] and token and not _jwt_expired(token))
+    return replace(settings, broker_provider="dhan", broker_configured=configured)
+
+
 def get_settings() -> Settings:
     with DHAN_CREDENTIAL_LOCK:
-        return _cached_settings()
+        return _with_shared_dhan_readiness(_cached_settings())
 
 
 def reload_settings() -> Settings:
@@ -127,7 +142,7 @@ def reload_settings() -> Settings:
     """
     with DHAN_CREDENTIAL_LOCK:
         _cached_settings.cache_clear()
-        return _cached_settings()
+        return _with_shared_dhan_readiness(_cached_settings())
 
 
 @functools.lru_cache(maxsize=1)
