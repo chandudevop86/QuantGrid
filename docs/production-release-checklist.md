@@ -19,7 +19,24 @@ bash deploy/scripts/deploy-production.sh --dry-run
 
 Do not copy the example over an existing production `.env`.
 
-## Deploy
+## Deploy authorization (paper only)
+
+Merging a PR or passing CI is **not** deployment approval. The GitHub Production
+Deploy workflow is manual-only. After independent safety review and successful
+all six exact-main push workflows (CI, Security, CodeQL, Ethical Hacker Agent,
+AI readiness validation, and Isolated PostgreSQL Reservation Tests), obtain a separate
+release decision from the repository owner. Only the owner may initiate a fresh
+workflow dispatch on main, supply the complete approved SHA and explicitly
+confirm paper deployment. A failed, stale or rerun request requires a new
+decision and dispatch. Never dispatch merely to test this gate.
+
+The preflight checks the exact current main SHA, all required jobs in the latest
+six main push runs, and existing public paper-mode health before AWS credentials
+are available. The deployment still rechecks paper health and current origin/main
+on the host. An unavailable or unhealthy production health endpoint blocks this
+normal path; use a separately authorized incident recovery procedure, not a
+bypass. A manual SSH release also requires separate explicit owner authorization
+for the exact main SHA; do not invoke the commands below automatically.
 
 ```bash
 cd ~/QuantGrid

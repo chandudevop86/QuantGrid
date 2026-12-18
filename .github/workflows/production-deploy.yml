@@ -1,28 +1,56 @@
 name: Production Deploy
 
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: "Exact current main commit SHA authorized for production"
+        required: true
+        type: string
+      approve_paper_deploy:
+        description: "Explicitly authorize this paper-only production deployment"
+        required: true
+        type: boolean
+        default: false
 
-permissions:
-  actions: read
-  contents: read
-  id-token: write
+permissions: {}
 
 concurrency:
   group: quantgrid-production-deploy
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    # Only a fresh, owner-initiated dispatch on main is eligible. Reruns
+    # inherit the original actor's privileges and are not new approvals.
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'chandudevop86/QuantGrid' && github.ref == 'refs/heads/main' && github.actor_id == '216573508' && github.triggering_actor == 'chandudevop86' && github.run_attempt == '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify explicit approval, exact-head CI and paper health
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          PAPER_DEPLOY_APPROVED: ${{ inputs.approve_paper_deploy }}
+        run: python3 scripts/check_production_deploy_approval.py
+
   deploy:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    needs: preflight
+    if: ${{ needs.preflight.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'chandudevop86/QuantGrid' && github.ref == 'refs/heads/main' && github.actor_id == '216573508' && github.triggering_actor == 'chandudevop86' && github.run_attempt == '1' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
     env:
-      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha }}
-      GH_TOKEN: ${{ github.token }}
+      DEPLOY_SHA: ${{ github.sha }}
       AWS_REGION: ${{ secrets.AWS_REGION }}
       AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
       SSM_INSTANCE_ID: ${{ secrets.SSM_INSTANCE_ID }}
@@ -38,54 +66,6 @@ jobs:
               exit 1
             fi
           done
-
-      - name: Wait for Security and CodeQL
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          latest_run_state() {
-            local workflow_name="$1"
-            gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${DEPLOY_SHA}&per_page=100" \
-              --jq ".workflow_runs
-                | map(select(.name == \"${workflow_name}\"))
-                | sort_by(.created_at)
-                | reverse
-                | .[0]
-                | if . == null then \"missing\\tmissing\" else [.status, (.conclusion // \"pending\")] | @tsv end"
-          }
-
-          for attempt in {1..30}; do
-            security="$(latest_run_state "Security")"
-            codeql="$(latest_run_state "CodeQL Advanced")"
-
-            echo "Security: $security"
-            echo "CodeQL Advanced: $codeql"
-
-            if [[ "$security" == $'completed\tsuccess' && "$codeql" == $'completed\tsuccess' ]]; then
-              echo "All required workflows passed for ${DEPLOY_SHA}."
-              exit 0
-            fi
-
-            case "$security" in
-              completed$'\t'failure|completed$'\t'cancelled|completed$'\t'timed_out)
-                echo "Security did not pass for ${DEPLOY_SHA}." >&2
-                exit 1
-                ;;
-            esac
-
-            case "$codeql" in
-              completed$'\t'failure|completed$'\t'cancelled|completed$'\t'timed_out)
-                echo "CodeQL Advanced did not pass for ${DEPLOY_SHA}." >&2
-                exit 1
-                ;;
-            esac
-
-            sleep 20
-          done
-
-          echo "Timed out waiting for Security and CodeQL Advanced." >&2
-          exit 1
 
       - name: Configure AWS credentials with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
@@ -123,6 +103,14 @@ jobs:
             git status --short
             exit 1
           fi
+
+          # Recheck immediately before any checkout/reset or deployment.
+          curl -fsS --max-time 15 https://quantgrid.info/api/health | /root/venv/bin/python -c '
+          import json, sys
+          payload = json.load(sys.stdin)
+          if (payload.get("status"), payload.get("database"), payload.get("trading_mode")) != ("ok", "connected", "paper"):
+              raise SystemExit("Deployment refused: current production is not healthy paper mode")
+          '
 
           PREVIOUS_SHA="$(git rev-parse HEAD)"
           echo "Previous production commit: $PREVIOUS_SHA"
