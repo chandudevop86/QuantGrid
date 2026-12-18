@@ -25,6 +25,18 @@ def _to_float(value: Any, default: float = 0.0) -> float:
         return default
 
 
+def _positive_quote_price(value: Any) -> float:
+    try:
+        if isinstance(value, bool):
+            raise ValueError
+        price = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise MarketDataProviderError("Dhan quote LTP invalid.") from None
+    if not math.isfinite(price) or price <= 0:
+        raise MarketDataProviderError("Dhan quote LTP invalid.")
+    return price
+
+
 def _safe_index(values: list[Any], index: int) -> float | None:
     if index >= len(values):
         return None
@@ -129,7 +141,7 @@ class DhanProvider(EnvConfiguredProvider):
                 }
             )
 
-            quote = _extract_quote(raw, security_id)
+            quote = _extract_quote(raw, security_id, "IDX_I")
             logger.debug("Fetched Dhan index quote for %s", normalized)
 
             ltp = (
@@ -142,11 +154,12 @@ class DhanProvider(EnvConfiguredProvider):
                     "Dhan index LTP missing"
                 )
 
+            price = _positive_quote_price(ltp)
             return {
                 "provider": self.provider_name,
                 "symbol": normalized,
-                "ltp": float(ltp),
-                "price": float(ltp),
+                "ltp": price,
+                "price": price,
                 "timestamp": self.mark_fetch(),
                 "source": "live",
                 "exchange": "NSE",
@@ -160,7 +173,7 @@ class DhanProvider(EnvConfiguredProvider):
         raw = dhan.ohlc_data(securities={exchange_segment: [security]})
         logger.debug("Raw Dhan response: %r", raw)
         
-        quote = _extract_quote(raw, security_id)
+        quote = _extract_quote(raw, security_id, exchange_segment)
         
         logger.debug("Extracted quote: %r", quote)
 
@@ -174,6 +187,7 @@ class DhanProvider(EnvConfiguredProvider):
         if ltp in (None, ""):
             raise MarketDataProviderError("Dhan quote response did not contain LTP.")
             
+        price = _positive_quote_price(ltp)
         fetched_at = self.mark_fetch()
         return {
             "provider": self.provider_name,
@@ -182,8 +196,8 @@ class DhanProvider(EnvConfiguredProvider):
             "exchange_segment": exchange_segment,       
             "market_symbol": security_id,
             "exchange": "NSE",
-            "ltp": _to_float(ltp),
-            "price": _to_float(ltp),
+            "ltp": price,
+            "price": price,
             "timestamp": fetched_at,
             "source": "live",
             "exchange_timezone": "Asia/Kolkata",
@@ -390,35 +404,21 @@ def _period_days(period: str) -> int:
 
     return 1
 
-def _extract_quote(raw: Any, security_id: str) -> dict[str, Any]:
-
+def _extract_quote(raw: Any, security_id: str, exchange_segment: str = "IDX_I") -> dict[str, Any]:
+    # Security IDs are scoped to an exchange segment. Never search other segments.
     if not isinstance(raw, dict):
         return {}
-
     data = raw.get("data", raw)
-
-    # Dhan sometimes returns nested data
     if isinstance(data, dict) and "data" in data:
         data = data["data"]
-
     if not isinstance(data, dict):
         return {}
+    segment = data.get(exchange_segment)
+    if not isinstance(segment, dict):
+        return {}
+    quote = segment.get(str(security_id))
+    return quote if isinstance(quote, dict) else {}
 
-    idx_data = data.get("IDX_I")
-
-    if isinstance(idx_data, dict):
-        quote = idx_data.get(str(security_id))
-        if isinstance(quote, dict):
-            return quote
-
-    # fallback recursive search
-    for value in data.values():
-        if isinstance(value, dict):
-            found = _extract_quote(value, security_id)
-            if found:
-                return found
-
-    return {}
 
 def _valid_ohlc(row: dict[str, Any]) -> bool:
     values = [row.get(key) for key in ("open", "high", "low", "close")]
