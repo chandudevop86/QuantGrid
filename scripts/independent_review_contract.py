@@ -2,7 +2,8 @@
 import re
 
 GATES = frozenset({"CI", "Security", "CodeQL Advanced", "Ethical Hacker Agent",
-                   "AI readiness validation", "Isolated PostgreSQL Reservation Tests"})
+                   "AI readiness validation", "Isolated PostgreSQL Reservation Tests",
+                   "Independent review contract tests"})
 
 
 def validate_review(review, *, head, base, pr, trusted_run, gates):

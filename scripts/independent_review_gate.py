@@ -18,10 +18,48 @@ WORKFLOW_PATHS = {
     "Ethical Hacker Agent": ".github/workflows/ethical-hacker-agent.yml",
     "AI readiness validation": ".github/workflows/ai-readiness.yml",
     "Isolated PostgreSQL Reservation Tests": ".github/workflows/postgres-reservations.yml",
+    "Independent review contract tests": ".github/workflows/independent-review-contract.yml",
+}
+
+REQUIRED_JOBS = {
+    "CI": {
+        "ai-gateway", "ai-pgvector", "Backend quality gates",
+        "Production Python 3.14 compatibility", "Frontend build",
+        "Docker build validation", "Terraform validation",
+    },
+    "Security": {"DevSecOps security gates"},
+    "CodeQL Advanced": {"Analyze (python)", "Analyze (javascript-typescript)"},
+    "Ethical Hacker Agent": {"defensive-scan"},
+    "AI readiness validation": {"readiness"},
+    "Isolated PostgreSQL Reservation Tests": {"postgres-reservations"},
+    "Independent review contract tests": {"contract"},
 }
 
 
-def review_gate(*, fetch_task, fetch_pr, fetch_runs, fetch_base, reviewer_id,
+def _verified_jobs(payload, run, head):
+    jobs = payload["jobs"]
+    if not isinstance(jobs, list) or type(payload["total_count"]) is not int or len(jobs) != payload["total_count"]:
+        return False
+    names = [job["name"] for job in jobs]
+    ids = [job["id"] for job in jobs]
+    return (
+        REQUIRED_JOBS[run["name"]].issubset(names)
+        and len(set(names)) == len(names)
+        and len(set(ids)) == len(ids)
+        and all(
+            type(job["id"]) is int and job["id"] > 0
+            and job["run_id"] == run["id"]
+            and job["run_attempt"] == run["run_attempt"]
+            and job["head_sha"] == head
+            and job["workflow_name"] == run["name"]
+            and job["status"] == "completed"
+            and job["conclusion"] == "success"
+            for job in jobs
+        )
+    )
+
+
+def review_gate(*, fetch_task, fetch_pr, fetch_runs, fetch_base, fetch_jobs, reviewer_id,
                 reviewer_prompt_sha256, executive_chat_id, head, base, pr):
     """Retrieve fresh records using executive-owned service adapters.
 
@@ -31,7 +69,7 @@ def review_gate(*, fetch_task, fetch_pr, fetch_runs, fetch_base, reviewer_id,
     head, event, repository and path metadata. A compact status-only response
     is insufficient. fetch_base(ref) reads the live target branch SHA via
     GitHub's ref endpoint; the PR snapshot alone can contain an older base.
-    All adapters must raise on retrieval errors and must not cache.
+    fetch_jobs(run_id, run_attempt) returns the raw attempt-specific job list\n    and total_count. Missing, skipped or mismatched jobs block the gate.\n    All adapters must raise on retrieval errors and must not cache.
     A True result is evidence validation only, never permission to merge.
     """
     def matches(snapshot):
@@ -83,7 +121,8 @@ def review_gate(*, fetch_task, fetch_pr, fetch_runs, fetch_base, reviewer_id,
                     or run.get("repository", {}).get("full_name") != REPOSITORY
                     or run.get("path") != WORKFLOW_PATHS[name]
                     or type(run.get("id")) is not int or run["id"] <= 0
-                    or run["id"] in run_ids):
+                    or run["id"] in run_ids
+                    or type(run.get("run_attempt")) is not int or run["run_attempt"] <= 0):
                 return False
             associated = run.get("pull_requests")
             if not isinstance(associated, list):
@@ -95,6 +134,8 @@ def review_gate(*, fetch_task, fetch_pr, fetch_runs, fetch_base, reviewer_id,
             if (link.get("head", {}).get("sha") != head
                     or link.get("base", {}).get("sha") != base
                     or link.get("base", {}).get("ref") != initial["base"]):
+                return False
+            if not _verified_jobs(fetch_jobs(run["id"], run["run_attempt"]), run, head):
                 return False
             run_ids.add(run["id"])
             gates[name] = dict(head=head, conclusion="success")

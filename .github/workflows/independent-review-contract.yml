@@ -1,14 +1,8 @@
 name: Independent review contract tests
 on:
   pull_request:
-    paths:
-      - scripts/independent_review_contract.py
-      - scripts/independent_review_gate.py
-      - scripts/independent_review_provenance.py
-      - tests/test_independent_review_gate.py
-      - tests/test_independent_review_provenance.py
-      - tests/test_independent_review_contract.py
-      - .github/workflows/independent-review-contract.yml
+  push:
+    branches: [main]
 permissions:
   contents: read
 jobs:

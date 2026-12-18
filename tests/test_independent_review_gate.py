@@ -3,7 +3,7 @@ import json
 import unittest
 
 from scripts.independent_review_contract import GATES
-from scripts.independent_review_gate import REPOSITORY, WORKFLOW_PATHS, review_gate
+from scripts.independent_review_gate import REPOSITORY, REQUIRED_JOBS, WORKFLOW_PATHS, review_gate
 
 
 class ReviewGateTests(unittest.TestCase):
@@ -22,11 +22,22 @@ class ReviewGateTests(unittest.TestCase):
         self.snapshot = dict(number=244, state="open", head_sha=self.head,
                              base_sha=self.base, base="main", head_repo_full_name=REPOSITORY)
         self.runs = [dict(name=name, status="completed", conclusion="success", id=i,
-                          head_sha=self.head, event="pull_request",
+                          head_sha=self.head, event="pull_request", run_attempt=1,
                           repository={"full_name": REPOSITORY}, path=WORKFLOW_PATHS[name],
                           pull_requests=[dict(number=244, head={"sha": self.head},
                                               base={"sha": self.base, "ref": "main"})])
                      for i, name in enumerate(sorted(GATES), 1)]
+        self.jobs = {
+            run["id"]: [
+                dict(id=run["id"] * 100 + i, run_id=run["id"], run_attempt=1,
+                     head_sha=self.head, workflow_name=run["name"], name=name,
+                     status="completed", conclusion="success")
+                for i, name in enumerate(sorted(REQUIRED_JOBS[run["name"]]), 1)
+            ] for run in self.runs
+        }
+        self.fetch_jobs = lambda run_id, attempt: {
+            "total_count": len(self.jobs[run_id]), "jobs": self.jobs[run_id],
+        }
         self.fetch_base = lambda ref: self.base
         self.fetch_pr = lambda number: self.snapshot
         self.fetch_task = lambda reviewer_id: self.task
@@ -36,7 +47,7 @@ class ReviewGateTests(unittest.TestCase):
     def check(self):
         self.task["run_details"]["latest_result"]["content_text"] = json.dumps(self.report)
         return review_gate(fetch_task=self.fetch_task, fetch_pr=self.fetch_pr,
-                           fetch_runs=self.fetch_runs, fetch_base=self.fetch_base, reviewer_id="reviewer",
+                           fetch_runs=self.fetch_runs, fetch_base=self.fetch_base, fetch_jobs=self.fetch_jobs, reviewer_id="reviewer",
                            reviewer_prompt_sha256=self.digest, executive_chat_id="exec",
                            head=self.head, base=self.base, pr=244)
 
@@ -131,4 +142,34 @@ class ReviewGateTests(unittest.TestCase):
 
     def test_same_run_cannot_supply_two_gates(self):
         self.runs[1]["id"] = self.runs[0]["id"]
+        self.assertFalse(self.check())
+
+    def test_dedicated_contract_workflow_cannot_be_omitted(self):
+        self.runs[:] = [run for run in self.runs
+                        if run["name"] != "Independent review contract tests"]
+        self.assertFalse(self.check())
+
+    def test_successful_workflow_with_missing_or_skipped_jobs_is_refused(self):
+        run = next(run for run in self.runs if run["name"] == "CI")
+        original = list(self.jobs[run["id"]])
+        self.jobs[run["id"]].pop()
+        self.assertFalse(self.check())
+        self.jobs[run["id"]] = original
+        original[0]["conclusion"] = "skipped"
+        self.assertFalse(self.check())
+
+    def test_job_attempt_and_head_must_match_workflow(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        for key, wrong in (("run_attempt", 2), ("run_id", 999),
+                           ("head_sha", "c" * 40), ("workflow_name", "other")):
+            with self.subTest(key=key):
+                old = job[key]
+                job[key] = wrong
+                self.assertFalse(self.check())
+                job[key] = old
+
+    def test_incomplete_job_page_is_refused(self):
+        self.fetch_jobs = lambda run_id, attempt: {
+            "total_count": len(self.jobs[run_id]) + 1, "jobs": self.jobs[run_id],
+        }
         self.assertFalse(self.check())

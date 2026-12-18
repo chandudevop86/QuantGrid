@@ -43,3 +43,7 @@ class ReviewContractTests(unittest.TestCase):
             self.gates[name] = dict(old, head="c"*40)
             self.assertFalse(self.valid())
             self.gates[name] = old
+
+    def test_dedicated_contract_gate_explicitly_required(self):
+        self.gates.pop("Independent review contract tests", None)
+        self.assertFalse(self.valid())
