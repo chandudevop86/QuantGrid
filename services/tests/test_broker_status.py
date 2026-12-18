@@ -589,3 +589,21 @@ def test_dhan_provider_health_waits_for_credential_publication(monkeypatch):
         result = reading.result(timeout=10)
     assert result["configured"] is True
     assert result["missing_config"] == []
+
+
+def test_dhan_sdk_rejects_expired_credentials(monkeypatch):
+    import base64
+    import json
+    import sys
+    import types
+    import pytest
+    from Backend.infrastructure.market_data import dhan_sdk
+    payload = base64.urlsafe_b64encode(json.dumps({"exp": 1}).encode()).decode().rstrip("=")
+    token = "header." + payload + ".signature"
+    monkeypatch.setattr(dhan_sdk, "dhan_credentials", lambda: {"client_id": "123", "access_token": token})
+    def forbidden(*args, **kwargs):
+        pytest.fail("expired credential reached SDK constructor")
+    monkeypatch.setitem(sys.modules, "dhanhq", types.SimpleNamespace(DhanContext=forbidden, dhanhq=forbidden, MarketFeed=forbidden))
+    for factory in (dhan_sdk.dhan_sdk_client, dhan_sdk.dhan_market_feed_class):
+        with pytest.raises(dhan_sdk.DhanSdkUnavailable, match="token expired"):
+            factory()
