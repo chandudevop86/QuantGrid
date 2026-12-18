@@ -49,6 +49,9 @@ export default function Dashboard() {
   if (!operations?.decision) return <section className="qg-market-dashboard"><EmptyState title="No market decision yet" message="The decision will appear after the analysis pipeline publishes a qualified market snapshot." /></section>;
 
   const decision = operations.decision;
+  if (typeof decision !== "object" || Array.isArray(decision)) {
+    return <section className="qg-market-dashboard"><ErrorState message="Invalid market decision received. Decision details are unavailable." onRetry={() => void refresh()} /></section>;
+  }
   const snapshot = decision.factor_snapshot ?? {};
   const finalDecision = snapshot.final_decision ?? {};
   const checklist = snapshot.checklist ?? {};
@@ -62,10 +65,18 @@ export default function Dashboard() {
   const risk = finalDecision.risk_level ?? decision.risk_level ?? "Unknown";
   const explanation = finalDecision.explainability?.plain_english ?? finalDecision.explanation?.[0] ?? decision.simple_explanation ?? decision.score_reason ?? "Waiting for a clear confirmation.";
 
+  // Missing reason lists are valid for restricted roles. Unexpected types are not
+  // valid decision evidence; display an unavailable state instead of a trade setup.
+  const supporting = decision.supporting_factors ?? [];
+  const warnings = decision.warnings ?? finalDecision.explainability?.warnings ?? [];
+  const opposing = finalDecision.block_reasons ?? decision.opposing_factors ?? [];
+  if (![supporting, warnings, opposing].every(Array.isArray)) {
+    return <section className="qg-market-dashboard"><ErrorState message="Invalid market decision received. Decision details are unavailable." onRetry={() => void refresh()} /></section>;
+  }
   const rawReasons: DecisionReason[] = [
-    ...(decision.supporting_factors ?? []).map((item: unknown) => ({ text: reasonText(item), status: "pass" as const })),
-    ...(decision.warnings ?? finalDecision.explainability?.warnings ?? []).map((item: unknown) => ({ text: reasonText(item), status: "warning" as const })),
-    ...(finalDecision.block_reasons ?? decision.opposing_factors ?? []).map((item: unknown) => ({ text: reasonText(item), status: "fail" as const })),
+    ...supporting.map((item: unknown) => ({ text: reasonText(item), status: "pass" as const })),
+    ...warnings.map((item: unknown) => ({ text: reasonText(item), status: "warning" as const })),
+    ...opposing.map((item: unknown) => ({ text: reasonText(item), status: "fail" as const })),
   ];
   const reasons = rawReasons.length ? rawReasons.slice(0, 4) : [{ text: text(explanation), status: "warning" as const }];
   const checklistItems: ChecklistItem[] = [
