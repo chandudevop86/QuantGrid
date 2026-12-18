@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime
 from types import SimpleNamespace
 
+import pytest
+
 from conftest import make_admin_headers
 
 from Backend.domain.models.signal import StrategySignal
@@ -29,12 +31,25 @@ def _market_response(interval: str = "1m") -> dict:
     }
 
 
-def test_auto_paper_returns_per_strategy_diagnostics(app_client, monkeypatch):
+@pytest.mark.parametrize(("now", "expected_status"), [
+    ("2026-05-22T15:40:00+05:30", "MARKET CLOSED"),
+    ("2026-05-25T09:05:00+05:30", "PREMARKET"),
+    ("2026-05-25T10:00:00+05:30", "DELAYED FEED"),
+    ("2026-05-23T10:00:00+05:30", "WEEKEND"),
+    ("2026-05-28T10:00:00+05:30", "HOLIDAY"),
+])
+def test_auto_paper_returns_per_strategy_diagnostics(app_client, monkeypatch, now, expected_status):
     import Backend.presentation.api.execution as execution_api
     from Backend.application.trading_service import TradingService
 
     monkeypatch.setattr(execution_api.market_service, "get_candles", lambda symbol, interval="1m", period="1d", limit=150: _market_response(interval))
     monkeypatch.setattr(TradingService, "run_strategy", lambda self, **kwargs: [])
+    validate = execution_api.validate_live_candle
+    monkeypatch.setattr(
+        execution_api,
+        "validate_live_candle",
+        lambda *args, **kwargs: validate(*args, **kwargs, now=datetime.fromisoformat(now)),
+    )
 
     headers = make_admin_headers(app_client)
     response = app_client.post(
@@ -50,12 +65,8 @@ def test_auto_paper_returns_per_strategy_diagnostics(app_client, monkeypatch):
     assert payload["reason"] == "No validated signal found across auto-scan strategies."
     assert set(payload["strategy_diagnostics"]) == {"amd", "breakout"}
     assert payload["strategy_diagnostics"]["amd"]["raw_signals"] == 0
-    assert payload["validation"]["market_status"] in {
-        "MARKET CLOSED",
-        "DELAYED FEED",
-        "WEEKEND",
-        "HOLIDAY",
-    }
+    assert payload["validation"]["market_status"] == expected_status
+    assert payload["validation"]["valid_for_execution"] is False
 
 
 def test_auto_paper_submits_first_validated_signal(app_client, monkeypatch):
@@ -175,6 +186,14 @@ def test_auto_paper_rejects_valid_signal_after_market_close(app_client, monkeypa
     monkeypatch.setattr(TradingService, "run_strategy", lambda self, **kwargs: [signal])
     monkeypatch.setattr(execution_api, "validate_signals", lambda raw, **kwargs: (raw, "live"))
     monkeypatch.setattr(execution_api, "diagnose_signal_run", lambda raw, **kwargs: ["validated"])
+    validate = execution_api.validate_live_candle
+    monkeypatch.setattr(
+        execution_api,
+        "validate_live_candle",
+        lambda *args, **kwargs: validate(
+            *args, **kwargs, now=datetime.fromisoformat("2026-05-22T15:40:00+05:30"),
+        ),
+    )
 
     headers = make_admin_headers(app_client)
     response = app_client.post(
