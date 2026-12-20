@@ -88,15 +88,18 @@ def verify_workflows(sha, api):
             for run in runs
         ):
             raise DeploymentRefused(f"{workflow}: missing or mismatched exact-main push run")
-        if len({run["id"] for run in runs}) != len(runs):
-            raise DeploymentRefused(f"{workflow}: duplicate run records")
+        run_ids = {run["id"] for run in runs}
+        run_numbers = {run["run_number"] for run in runs}
+        # A run number uniquely identifies a workflow run; attempts rerun that
+        # same ID. Ties between distinct IDs are ambiguous even if both pass.
+        if (len(run_ids) != len(runs) or len(run_numbers) != len(runs)
+                or seen_run_ids.intersection(run_ids)):
+            raise DeploymentRefused(f"{workflow}: duplicate or ambiguous run records")
+        seen_run_ids.update(run_ids)
         latest = max(runs, key=lambda run: (run["run_number"], run["run_attempt"]))
         if latest["status"] != "completed" or latest["conclusion"] != "success":
             raise DeploymentRefused(f"{workflow}: latest attempt did not pass")
         run_id, attempt = latest["id"], latest["run_attempt"]
-        if run_id in seen_run_ids:
-            raise DeploymentRefused(f"{workflow}: run reused across workflows")
-        seen_run_ids.add(run_id)
         payload = api(f"repos/{REPOSITORY}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
         if not verified_jobs(payload, latest, sha):
             raise DeploymentRefused(f"{workflow}: missing, unsuccessful or mismatched jobs/mandatory steps")

@@ -135,6 +135,31 @@ class TestProductionDeployApproval(unittest.TestCase):
         with self.assertRaises(gate.DeploymentRefused):
             gate.preflight(ENV, api, lambda: HEALTH)
 
+    def test_ambiguous_workflow_run_ordering_is_refused(self):
+        # A successful result first in the API list must not hide an equally
+        # ranked failed record. A run_number must identify one workflow run.
+        for attempt in (1, 2):
+            for conclusion in ("failure", "success"):
+                for reverse in (False, True):
+                    with self.subTest(attempt=attempt, conclusion=conclusion, reverse=reverse):
+                        api = FakeGitHub()
+                        old = api.runs["ci.yml"][0]
+                        duplicate = dict(old, id=999, run_attempt=attempt, conclusion=conclusion)
+                        api.runs["ci.yml"].append(duplicate)
+                        if reverse:
+                            api.runs["ci.yml"].reverse()
+                        with self.assertRaises(gate.DeploymentRefused):
+                            gate.preflight(ENV, api, lambda: HEALTH)
+
+    def test_run_id_reused_in_nonselected_workflow_record_is_refused(self):
+        api = FakeGitHub()
+        first = api.runs["ci.yml"][0]
+        second = api.runs["security.yml"][0]
+        second["run_number"] = 2
+        api.runs["security.yml"].insert(0, dict(second, id=first["id"], run_number=1))
+        with self.assertRaises(gate.DeploymentRefused):
+            gate.preflight(ENV, api, lambda: HEALTH)
+
     def test_missing_or_skipped_required_job_refused(self):
         for change in ("missing", "skipped", "duplicate"):
             with self.subTest(change=change):
