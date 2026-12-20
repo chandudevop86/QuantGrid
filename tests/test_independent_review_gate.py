@@ -229,3 +229,20 @@ class ReviewGateTests(unittest.TestCase):
         step["name"] = "Mandatory future safety regression"
         step["conclusion"] = "success"
         self.assertTrue(self.check())
+
+
+    def test_green_job_cannot_mask_unfinished_or_failed_optional_step(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        step = dict(name="Optional build step", number=len(job["steps"]) + 1,
+                    status="completed", conclusion="skipped")
+        job["steps"].append(step)
+        self.assertTrue(self.check())
+        for change in ({"conclusion": "failure"}, {"conclusion": "cancelled"},
+                       {"conclusion": "neutral"}, {"status": "in_progress"}):
+            original = dict(step)
+            step.update(change)
+            with self.subTest(change=change):
+                self.assertFalse(self.check())
+            step.clear()
+            step.update(original)
+        self.assertTrue(self.check())

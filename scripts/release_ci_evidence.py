@@ -82,11 +82,14 @@ def _verified_steps(job, required):
                 or type(number) is not int or number <= 0 or number in seen_numbers):
             return False
         seen_numbers.add(number)
+        # A successful job must not mask incomplete or failed step metadata.
+        # Optional steps may be skipped (for example CodeQL's manual build).
+        if step["status"] != "completed" or step["conclusion"] not in {"success", "skipped"}:
+            return False
         # Also never accept a newly reported mandatory step that was skipped,
         # even before its name is added to the pinned baseline.
         if name in required or name.startswith("Mandatory "):
-            if (name in seen_required or step["status"] != "completed"
-                    or step["conclusion"] != "success"):
+            if name in seen_required or step["conclusion"] != "success":
                 return False
             seen_required.add(name)
     return required.issubset(seen_required)
