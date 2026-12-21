@@ -110,3 +110,38 @@ def test_market_data_feed_delay_rejects_naive_future_and_malformed_times(timesta
     from Backend.application.market_data_service import _feed_delay_seconds
 
     assert _feed_delay_seconds(timestamp) is None
+
+
+def test_market_data_ltp_does_not_serve_cached_quote_after_exchange_time_expires(monkeypatch):
+    from types import SimpleNamespace
+
+    from Backend.application import market_data_service as market_module
+
+    now = datetime.now(timezone.utc)
+    provider = SimpleNamespace(
+        provider_name="test-provider",
+        live_suitable=True,
+        warning=None,
+        normalize_symbol=lambda symbol: symbol.upper(),
+        get_ltp=lambda symbol: {"ltp": 23860, "timestamp": datetime.now(timezone.utc)},
+    )
+    service = object.__new__(market_module.MarketDataService)
+    service.provider = provider
+    service.ttl = 5
+    service._assert_provider_allowed = lambda mode: None
+    service._cache_key = lambda *parts: "market-ltp-cache-test"
+    service._cache_get = lambda key, allow_expired=False: {
+        "ltp": 23850,
+        "timestamp": now - timedelta(seconds=10),
+    }
+    writes = []
+    service._cache_set = lambda key, value: writes.append(value)
+    monkeypatch.setattr(market_module, "observe_market_data_cache", lambda *args: None)
+    monkeypatch.setattr(market_module, "observe_market_data_tick", lambda *args: None)
+    monkeypatch.setattr(market_module, "observe_market_data_delay", lambda *args: None)
+
+    result = service.get_ltp("NIFTY", mode="paper")
+
+    assert result["ltp"] == 23860
+    assert result["cache_status"] == "fresh"
+    assert len(writes) == 1

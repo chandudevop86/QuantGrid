@@ -66,7 +66,7 @@ class MarketDataService:
         self._assert_provider_allowed(mode)
         key = self._cache_key("ltp", symbol.upper())
         cached = self._cache_get(key)
-        if cached:
+        if cached and self._is_fresh(cached.get("timestamp")):
             observe_market_data_cache(self.provider.provider_name, "ltp", True)
             return {**cached, "cache_status": "fresh"}
         observe_market_data_cache(self.provider.provider_name, "ltp", False)
@@ -215,7 +215,7 @@ class MarketDataService:
         )
         fresh = bool(
             (ltp_payload or {}).get("cache_status") == "fresh"
-            or (candle_payload or {}).get("fresh")
+            and (candle_payload or {}).get("fresh")
         )
         feed_fresh = fresh and not errors
         live_suitable = bool(self.provider.live_suitable and not errors)
