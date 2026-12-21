@@ -213,7 +213,7 @@ def create_app():
         from sqlalchemy import text
 
         from Backend.application.market_data_store import market_data_summary
-        from Backend.application.market_data_readiness import stored_market_data_readiness
+        from Backend.application.market_data_readiness import stored_market_data_readiness, apply_ingestion_outcome
         from Backend.domain.engine.strategy_engine import StrategyEngine
 
         db_status = {"healthy": True, "message": "Database query ok."}
@@ -228,7 +228,7 @@ def create_app():
 
         strategies = StrategyEngine().available()
         market_store = market_data_summary("NIFTY", "1m")
-        market_readiness = stored_market_data_readiness(market_store.get("latest_candle_at"))
+        market_readiness = apply_ingestion_outcome(stored_market_data_readiness(market_store.get("latest_candle_at")), "NIFTY", "1m")
         services = {
             "db": db_status,
             "redis": redis_status,
