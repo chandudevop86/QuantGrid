@@ -1,6 +1,3 @@
-from datetime import datetime, timezone
-
-
 class ConsensusProviderAdapter:
 
     def __init__(self, provider):
@@ -21,13 +18,7 @@ class ConsensusProviderAdapter:
 
             "volume": payload.get("volume"),
 
-            "timestamp": (
-                payload.get("timestamp")
-                or datetime.now(timezone.utc)
-            ),
-
-            "feed_delay_seconds": (
-                payload.get("feed_delay_seconds")
-                or 0
-            ),
+            # Preserve missing exchange metadata; do not manufacture freshness.
+            "timestamp": payload.get("timestamp"),
+            "feed_delay_seconds": payload.get("feed_delay_seconds"),
         }

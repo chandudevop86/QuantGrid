@@ -1,15 +1,39 @@
 from __future__ import annotations
 
-from pytz import timezone
+import logging
+import math
+from datetime import datetime, timezone
 
 from Backend.application.provider_consensus import (
     ProviderConsensus,
     ProviderSnapshot,
 )
-from datetime import datetime,timezone 
-import logging
 
 logger = logging.getLogger(__name__)
+
+
+def _as_aware_utc(timestamp):
+    if isinstance(timestamp, str):
+        try:
+            timestamp = datetime.fromisoformat(timestamp.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(timestamp, datetime):
+        return None
+    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+        return None
+    return timestamp.astimezone(timezone.utc)
+
+
+def _quote_age_seconds(timestamp, *, now=None):
+    quote_time = _as_aware_utc(timestamp)
+    if quote_time is None:
+        return None
+    current = now or datetime.now(timezone.utc)
+    if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+        return None
+    age = (current.astimezone(timezone.utc) - quote_time).total_seconds()
+    return age if age >= 0 else None
 
 class ProviderConsensusEngine:
     
@@ -55,10 +79,7 @@ class ProviderConsensusEngine:
                     ask=data.get("ask"),
                     volume=data.get("volume"),
                     timestamp=data.get("timestamp"),
-                    feed_delay_seconds=data.get(
-                        "feed_delay_seconds",
-                        0,
-                    ),
+                    feed_delay_seconds=None,
                 )
 
                 snapshots.append(snapshot)
@@ -89,16 +110,34 @@ class ProviderConsensusEngine:
 
         for snapshot in snapshots:
 
-            if snapshot.ltp <= 0:
+            try:
+                price = float(snapshot.ltp)
+            except (TypeError, ValueError, OverflowError):
+                price = float("nan")
+            if not math.isfinite(price) or price <= 0:
                 snapshot.healthy = False
-                snapshot.warnings.append(
-                    "invalid_ltp"
-                )
+                snapshot.live_suitable = False
+                snapshot.warnings.append("invalid_ltp")
+            else:
+                snapshot.ltp = price
 
+            quote_age = _quote_age_seconds(snapshot.timestamp)
             if snapshot.timestamp is None:
-                snapshot.warnings.append(
-                    "missing_timestamp"
-                )
+                snapshot.healthy = False
+                snapshot.live_suitable = False
+                snapshot.feed_delay_seconds = None
+                snapshot.warnings.append("missing_quote_timestamp")
+            elif quote_age is None:
+                snapshot.healthy = False
+                snapshot.live_suitable = False
+                snapshot.feed_delay_seconds = None
+                snapshot.warnings.append("invalid_or_future_quote_timestamp")
+            else:
+                snapshot.feed_delay_seconds = quote_age
+                if quote_age > 5:
+                    snapshot.healthy = False
+                    snapshot.live_suitable = False
+                    snapshot.warnings.append("stale_quote")
 
             if snapshot.latency_ms > 1000:
                 snapshot.warnings.append(
@@ -144,11 +183,15 @@ class ProviderConsensusEngine:
                     "invalid_market_price"
                 )
 
-            if snapshot.feed_delay_seconds > 5:
+            if snapshot.feed_delay_seconds is None:
                 snapshot.live_suitable = False
-                snapshot.warnings.append(
-                    "feed_delay_exceeded"
-                )
+            elif not math.isfinite(float(snapshot.feed_delay_seconds)) or snapshot.feed_delay_seconds < 0:
+                snapshot.live_suitable = False
+                snapshot.warnings.append("invalid_feed_delay")
+            elif snapshot.feed_delay_seconds > 5:
+                snapshot.live_suitable = False
+                if "feed_delay_exceeded" not in snapshot.warnings:
+                    snapshot.warnings.append("feed_delay_exceeded")
 
             if snapshot.confidence < 50:
                 snapshot.live_suitable = False
@@ -472,11 +515,11 @@ class ProviderConsensusEngine:
         for snapshot in snapshots:
 
             delay = snapshot.feed_delay_seconds
+            if delay is None:
+                continue
 
             delays[snapshot.provider] = delay
-
             valid_delays.append(delay)
-
 
             if delay > 5:
                 stale_providers.append(
@@ -561,7 +604,9 @@ class ProviderConsensusEngine:
 
 
             # Feed delay penalty
-            if snapshot.feed_delay_seconds > 10:
+            if snapshot.feed_delay_seconds is None:
+                score -= 25
+            elif snapshot.feed_delay_seconds > 10:
                 score -= 25
 
             elif snapshot.feed_delay_seconds > 5:
