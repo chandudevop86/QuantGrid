@@ -378,7 +378,7 @@ class ProviderConsensusEngine:
     snapshots: list[ProviderSnapshot],
     ) -> dict:
         """
-    Compare provider timestamps.
+    Compare only parseable, timezone-aware provider exchange timestamps.
     """
 
         timestamps = {}
