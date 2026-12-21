@@ -390,16 +390,9 @@ class ProviderConsensusEngine:
             if snapshot.timestamp is None:
                 continue
 
-            timestamp = snapshot.timestamp
-
-            if isinstance(timestamp, str):
-                timestamp = datetime.fromisoformat(
-                    timestamp.replace("Z", "+00:00")
-                )
-            if timestamp.tzinfo is None:
-                timestamp = timestamp.replace(
-                    tzinfo=timezone.utc
-                )    
+            timestamp = _as_aware_utc(snapshot.timestamp)
+            if timestamp is None:
+                continue
 
             timestamps[snapshot.provider] = timestamp
 
