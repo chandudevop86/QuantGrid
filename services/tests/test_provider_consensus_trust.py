@@ -63,3 +63,50 @@ def test_non_finite_price_cannot_be_selected():
     provider = QuoteProvider(datetime.now(timezone.utc), ltp=float("inf"))
     with pytest.raises(RuntimeError, match="No failover provider available"):
         _engine(provider).build_consensus("NIFTY")
+
+
+def test_market_data_ltp_missing_or_invalid_exchange_time_is_not_cached_as_fresh(monkeypatch):
+    from types import SimpleNamespace
+
+    from Backend.application import market_data_service as market_module
+
+    provider = SimpleNamespace(
+        provider_name="test-provider",
+        live_suitable=True,
+        warning=None,
+        normalize_symbol=lambda symbol: symbol.upper(),
+        get_ltp=lambda symbol: {"ltp": 23850},
+    )
+    service = object.__new__(market_module.MarketDataService)
+    service.provider = provider
+    service.ttl = 5
+    service._assert_provider_allowed = lambda mode: None
+    service._cache_key = lambda *parts: "market-ltp-test"
+    service._cache_get = lambda key, allow_expired=False: None
+    writes = []
+    service._cache_set = lambda key, value: writes.append((key, value))
+    monkeypatch.setattr(market_module, "observe_market_data_cache", lambda *args: None)
+    monkeypatch.setattr(market_module, "observe_market_data_tick", lambda *args: None)
+    monkeypatch.setattr(market_module, "observe_market_data_delay", lambda *args: None)
+
+    result = service.get_ltp("NIFTY", mode="paper")
+
+    assert result["timestamp"] is None
+    assert result["feed_delay_seconds"] is None
+    assert result["cache_status"] == "unverified"
+    assert result["provider_warning"] == "exchange_quote_timestamp_unverified"
+    assert writes == []
+
+
+@pytest.mark.parametrize(
+    "timestamp",
+    [
+        datetime(2026, 12, 21, 9, 15),
+        datetime.now(timezone.utc) + timedelta(days=1),
+        "not-a-timestamp",
+    ],
+)
+def test_market_data_feed_delay_rejects_naive_future_and_malformed_times(timestamp):
+    from Backend.application.market_data_service import _feed_delay_seconds
+
+    assert _feed_delay_seconds(timestamp) is None
