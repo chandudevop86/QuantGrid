@@ -145,3 +145,33 @@ def test_market_data_ltp_does_not_serve_cached_quote_after_exchange_time_expires
     assert result["ltp"] == 23860
     assert result["cache_status"] == "fresh"
     assert len(writes) == 1
+
+@pytest.mark.parametrize("ltp", [float("nan"), float("inf"), float("-inf")])
+def test_market_data_ltp_rejects_non_finite_prices_before_cache(monkeypatch, ltp):
+    from types import SimpleNamespace
+
+    from Backend.application import market_data_service as market_module
+
+    provider = SimpleNamespace(
+        provider_name="test-provider",
+        live_suitable=True,
+        warning=None,
+        normalize_symbol=lambda symbol: symbol.upper(),
+        get_ltp=lambda symbol: {"ltp": ltp, "timestamp": datetime.now(timezone.utc)},
+    )
+    service = object.__new__(market_module.MarketDataService)
+    service.provider = provider
+    service.ttl = 5
+    service._assert_provider_allowed = lambda mode: None
+    service._cache_key = lambda *parts: "market-ltp-non-finite-test"
+    service._cache_get = lambda key, allow_expired=False: None
+    writes = []
+    service._cache_set = lambda key, value: writes.append((key, value))
+    monkeypatch.setattr(market_module, "observe_market_data_cache", lambda *args: None)
+    monkeypatch.setattr(market_module, "observe_market_data_tick", lambda *args: None)
+    monkeypatch.setattr(market_module, "observe_market_data_delay", lambda *args: None)
+
+    with pytest.raises(market_module.MarketDataProviderError, match="finite and positive"):
+        service.get_ltp("NIFTY", mode="paper")
+
+    assert writes == []

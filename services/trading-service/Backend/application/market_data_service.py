@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 from datetime import datetime, timezone
 from typing import Any
@@ -285,8 +286,12 @@ class MarketDataService:
         }
 
     def _validate_ltp(self, payload: dict[str, Any], *, mode: str) -> None:
-        if payload["ltp"] is None or float(payload["ltp"]) <= 0:
-            raise MarketDataProviderError("Market data LTP is zero or missing.")
+        try:
+            ltp = float(payload["ltp"])
+        except (TypeError, ValueError, OverflowError):
+            ltp = float("nan")
+        if not math.isfinite(ltp) or ltp <= 0:
+            raise MarketDataProviderError("Market data LTP must be finite and positive.")
         if mode == "live":
             exchange_timezone = str(payload.get("exchange_timezone") or "")
             if exchange_timezone != "Asia/Kolkata":
