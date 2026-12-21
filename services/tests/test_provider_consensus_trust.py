@@ -34,7 +34,7 @@ def _engine(provider):
     [
         None,
         datetime(2026, 12, 21, 9, 15),
-        datetime.now(timezone.utc) + timedelta(seconds=3),
+        datetime.now(timezone.utc) + timedelta(days=1),
         datetime.now(timezone.utc) - timedelta(seconds=8),
         "not-a-timestamp",
     ],
