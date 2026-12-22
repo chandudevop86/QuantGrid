@@ -246,3 +246,20 @@ class ReviewGateTests(unittest.TestCase):
             step.clear()
             step.update(original)
         self.assertTrue(self.check())
+
+    def test_reordered_step_records_are_refused(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        original = copy.deepcopy(job["steps"])
+        job["steps"] = list(reversed(original))
+        self.assertFalse(self.check())
+        job["steps"] = original
+        self.assertTrue(self.check())
+
+    def test_out_of_order_optional_step_is_refused(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        original = copy.deepcopy(job["steps"])
+        job["steps"].append(dict(name="Optional build step", number=len(original) + 1,
+                                 status="completed", conclusion="skipped"))
+        self.assertTrue(self.check())
+        job["steps"][-1], job["steps"][0] = job["steps"][0], job["steps"][-1]
+        self.assertFalse(self.check())
