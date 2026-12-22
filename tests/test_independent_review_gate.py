@@ -218,6 +218,14 @@ class ReviewGateTests(unittest.TestCase):
         job["steps"] = original
         self.assertTrue(self.check())
 
+    def test_reordered_step_numbers_are_refused(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        self.assertGreaterEqual(len(job["steps"]), 2)
+        job["steps"][0]["number"], job["steps"][1]["number"] = (
+            job["steps"][1]["number"], job["steps"][0]["number"]
+        )
+        self.assertFalse(self.check())
+
     def test_new_mandatory_step_cannot_be_skipped_but_optional_step_can(self):
         job = self.jobs[self.runs[0]["id"]][0]
         step = dict(name="Mandatory future safety regression", number=len(job["steps"]) + 1,
