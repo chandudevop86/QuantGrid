@@ -204,6 +204,14 @@ class ReviewGateTests(unittest.TestCase):
                 job["steps"] = original
         self.assertTrue(self.check())
 
+    def test_reordered_step_records_are_refused(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        original = copy.deepcopy(job["steps"])
+        job["steps"] = list(reversed(original))
+        self.assertFalse(self.check())
+        job["steps"] = original
+        self.assertTrue(self.check())
+
     def test_missing_malformed_or_ambiguous_step_metadata_is_refused(self):
         job = self.jobs[self.runs[0]["id"]][0]
         original = copy.deepcopy(job["steps"])
