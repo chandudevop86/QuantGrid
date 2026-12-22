@@ -260,6 +260,15 @@ class TestProductionDeployApproval(unittest.TestCase):
                             with self.assertRaises(gate.DeploymentRefused):
                                 gate.preflight(ENV, fresh, lambda: HEALTH)
 
+    def test_reordered_step_numbers_are_refused(self):
+        api = FakeGitHub()
+        job = next(job for jobs in api.jobs.values() for job in jobs if len(job["steps"]) >= 2)
+        job["steps"][0]["number"], job["steps"][1]["number"] = (
+            job["steps"][1]["number"], job["steps"][0]["number"]
+        )
+        with self.assertRaises(gate.DeploymentRefused):
+            gate.preflight(ENV, api, lambda: HEALTH)
+
     def test_wrong_run_and_job_provenance_refused(self):
         for field, value in (("name", "other"), ("path", ".github/workflows/other.yml"),
                              ("repository", {"full_name": "another/repo"})):
