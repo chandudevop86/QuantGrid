@@ -7,7 +7,7 @@ from scripts.independent_review_contract import GATES
 from scripts.independent_review_gate import REPOSITORY, REQUIRED_JOBS, WORKFLOW_PATHS, review_gate
 
 
-from scripts.release_ci_evidence import REQUIRED_STEPS
+from scripts.release_ci_evidence import REQUIRED_STEPS, _verified_steps
 
 
 class ReviewGateTests(unittest.TestCase):
@@ -298,3 +298,14 @@ class ReviewGateTests(unittest.TestCase):
                         raw.replace('"verdict": "PASS"', '"verdict": "HOLD", "verdict": "PASS"'),
                         '{"unexpected": NaN,' + raw[1:]):
             self.assertFalse(self.check(content=content))
+
+    def test_unique_but_reordered_step_numbers_are_rejected(self):
+        required = {"mandatory alpha", "mandatory beta"}
+        def step(name, number):
+            return {"name": name, "number": number, "status": "completed", "conclusion": "success"}
+        ordered = {"steps": [step("mandatory alpha", 1), step("mandatory beta", 2)]}
+        shuffled = {"steps": [step("mandatory alpha", 1), step("optional", 3), step("mandatory beta", 2)]}
+        descending = {"steps": [step("mandatory alpha", 2), step("mandatory beta", 1)]}
+        self.assertTrue(_verified_steps(ordered, required))
+        self.assertFalse(_verified_steps(shuffled, required))
+        self.assertFalse(_verified_steps(descending, required))

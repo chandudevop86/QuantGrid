@@ -81,6 +81,9 @@ def _verified_steps(job, required):
         if (not isinstance(name, str) or not name.strip()
                 or type(number) is not int or number <= 0 or number in seen_numbers):
             return False
+        # GitHub returns steps in execution order; reject reordered records.
+        if seen_numbers and number <= max(seen_numbers):
+            return False
         seen_numbers.add(number)
         # A successful job must not mask incomplete or failed step metadata.
         # Optional steps may be skipped (for example CodeQL's manual build).
