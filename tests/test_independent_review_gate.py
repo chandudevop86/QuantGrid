@@ -298,3 +298,16 @@ class ReviewGateTests(unittest.TestCase):
                         raw.replace('"verdict": "PASS"', '"verdict": "HOLD", "verdict": "PASS"'),
                         '{"unexpected": NaN,' + raw[1:]):
             self.assertFalse(self.check(content=content))
+
+    def test_mandatory_steps_must_be_in_strict_execution_order(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        original = copy.deepcopy(job["steps"])
+        self.assertTrue(self.check())
+        job["steps"] = list(reversed(original))
+        self.assertFalse(self.check())
+        job["steps"] = original
+        if len(original) >= 2:
+            job["steps"][0], job["steps"][1] = job["steps"][1], job["steps"][0]
+            self.assertFalse(self.check())
+        job["steps"] = original
+        self.assertTrue(self.check())
