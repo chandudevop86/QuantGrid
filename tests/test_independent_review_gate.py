@@ -298,3 +298,9 @@ class ReviewGateTests(unittest.TestCase):
                         raw.replace('"verdict": "PASS"', '"verdict": "HOLD", "verdict": "PASS"'),
                         '{"unexpected": NaN,' + raw[1:]):
             self.assertFalse(self.check(content=content))
+    def test_reordered_unique_step_numbers_are_refused(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        self.assertGreaterEqual(len(job["steps"]), 2)
+        original = [step["number"] for step in job["steps"]]
+        job["steps"][0]["number"], job["steps"][1]["number"] = original[1], original[0]
+        self.assertFalse(self.check())
