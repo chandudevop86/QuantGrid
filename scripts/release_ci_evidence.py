@@ -74,14 +74,16 @@ def _verified_steps(job, required):
     if not isinstance(steps, list) or not steps:
         return False
     seen_numbers = set()
+    last_number = 0
     seen_required = set()
     for step in steps:
         name = step["name"]
         number = step["number"]
         if (not isinstance(name, str) or not name.strip()
-                or type(number) is not int or number <= 0 or number in seen_numbers):
+                or type(number) is not int or number <= last_number or number in seen_numbers):
             return False
         seen_numbers.add(number)
+        last_number = number
         # A successful job must not mask incomplete or failed step metadata.
         # Optional steps may be skipped (for example CodeQL's manual build).
         if step["status"] != "completed" or step["conclusion"] not in {"success", "skipped"}:
