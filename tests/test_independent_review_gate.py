@@ -298,3 +298,15 @@ class ReviewGateTests(unittest.TestCase):
                         raw.replace('"verdict": "PASS"', '"verdict": "HOLD", "verdict": "PASS"'),
                         '{"unexpected": NaN,' + raw[1:]):
             self.assertFalse(self.check(content=content))
+
+
+    def test_step_numbers_must_be_strictly_increasing(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        original = copy.deepcopy(job["steps"])
+        self.assertGreaterEqual(len(original), 3)
+        for reordered in ([original[1], original[0], *original[2:]],
+                          [original[0], original[2], original[1], *original[3:]]):
+            job["steps"] = copy.deepcopy(reordered)
+            self.assertFalse(self.check())
+        job["steps"] = original
+        self.assertTrue(self.check())
