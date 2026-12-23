@@ -181,6 +181,15 @@ class ReviewGateTests(unittest.TestCase):
         self.assertFalse(self.check())
 
 
+    def test_reordered_unique_step_numbers_are_rejected(self):
+        job = next(iter(self.jobs.values()))[0]
+        original = copy.deepcopy(job["steps"])
+        if len(original) < 3:
+            self.skipTest("fixture requires three mandatory steps")
+        original[0]["number"], original[1]["number"], original[2]["number"] = 1, 3, 2
+        job["steps"] = original
+        self.assertFalse(self.check())
+
     def test_green_jobs_do_not_mask_missing_or_unsuccessful_required_steps(self):
         for run in self.runs:
             for job in self.jobs[run["id"]]:
