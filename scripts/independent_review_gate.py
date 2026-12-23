@@ -13,8 +13,29 @@ from scripts.release_ci_evidence import (
 )
 
 
+def _review_json(content):
+    # The chat renderer can serialize literal JSON inside one escape wrapper.
+    # Interpret only this exact envelope, never arbitrary markup or prose.
+    content = content.strip()
+    if content.startswith("<escape>") and content.endswith("</escape>"):
+        content = content[len("<escape>"):-len("</escape>")]
+
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON key")
+            result[key] = value
+        return result
+
+    def reject_constant(value):
+        raise ValueError("Nonstandard JSON constant")
+
+    return json.loads(content, object_pairs_hook=unique_keys, parse_constant=reject_constant)
+
+
 def review_gate(*, fetch_task, fetch_pr, fetch_runs, fetch_base, fetch_jobs, reviewer_id,
-                reviewer_prompt_sha256, executive_chat_id, head, base, pr):
+                reviewer_prompt_sha256, reviewer_prompt_not_before, executive_chat_id, head, base, pr):
     """Retrieve fresh records using executive-owned service adapters.
 
     fetch_task(id) returns the normalized automation task from Automations peek.
@@ -26,6 +47,8 @@ def review_gate(*, fetch_task, fetch_pr, fetch_runs, fetch_base, fetch_jobs, rev
     fetch_jobs(run_id, run_attempt) returns the raw attempt-specific job list
     and total_count, including mandatory step metadata. Missing or skipped
     mandatory steps and missing, skipped or mismatched jobs block the gate.
+    reviewer_prompt_not_before is the executive-pinned timezone-aware ISO
+    timestamp of the current instructions, independent of task-supplied metadata.
     All adapters must raise on retrieval errors and must not cache.
     A True result is evidence validation only, never permission to merge.
     """
@@ -42,18 +65,21 @@ def review_gate(*, fetch_task, fetch_pr, fetch_runs, fetch_base, fetch_jobs, rev
         initial = fetch_pr(pr)
         if not matches(initial):
             return False
-        task = fetch_task(reviewer_id)
-        prompt = task.get("prompt")
-        # Pin the independently configured review instructions. Do not accept
-        # a claimed permission flag in the task or in a review report.
-        if not isinstance(prompt, str) or hashlib.sha256(
-                prompt.encode("utf-8")).hexdigest() != reviewer_prompt_sha256:
-            return False
-        record = recorded_review_run(task, reviewer_id=reviewer_id,
-                                     executive_chat_id=executive_chat_id)
+        def fetch_record():
+            task = fetch_task(reviewer_id)
+            prompt = task.get("prompt")
+            # Pin independently configured instructions, not claimed permissions.
+            if not isinstance(prompt, str) or hashlib.sha256(
+                    prompt.encode("utf-8")).hexdigest() != reviewer_prompt_sha256:
+                return None
+            return recorded_review_run(task, reviewer_id=reviewer_id,
+                                       executive_chat_id=executive_chat_id,
+                                       reviewer_prompt_not_before=reviewer_prompt_not_before)
+
+        record = fetch_record()
         if record is None:
             return False
-        report = json.loads(record["content"])
+        report = _review_json(record["content"])
         if not isinstance(report, dict) or report.get("run_id") != record["run_id"]:
             return False
         reviews = report.get("reviews")
@@ -101,6 +127,7 @@ def review_gate(*, fetch_task, fetch_pr, fetch_runs, fetch_base, fetch_jobs, rev
         # Here read_only refers to the pinned instruction scope, not permissions.
         return (validate_review(review, head=head, base=base, pr=pr,
                                 trusted_run=trusted, gates=gates)
+                and fetch_record() == record
                 and matches(final := fetch_pr(pr))
                 and final["base"] == initial["base"])
     except Exception:

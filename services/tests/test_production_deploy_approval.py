@@ -291,6 +291,15 @@ class TestProductionDeployApproval(unittest.TestCase):
         with self.assertRaises(gate.DeploymentRefused):
             gate.preflight(ENV, api, lambda: HEALTH)
 
+    def test_reordered_unique_step_numbers_are_refused(self):
+        api = FakeGitHub()
+        job = api.jobs[1][0]
+        self.assertGreaterEqual(len(job["steps"]), 2)
+        original = [step["number"] for step in job["steps"]]
+        job["steps"][0]["number"], job["steps"][1]["number"] = original[1], original[0]
+        with self.assertRaises(gate.DeploymentRefused):
+            gate.preflight(ENV, api, lambda: HEALTH)
+
     def test_workflow_only_manual_and_aws_requires_preflight(self):
         workflow = yaml.load(
             (ROOT / ".github/workflows/production-deploy.yml").read_text(),
