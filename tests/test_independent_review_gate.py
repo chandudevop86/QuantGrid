@@ -218,6 +218,17 @@ class ReviewGateTests(unittest.TestCase):
         job["steps"] = original
         self.assertTrue(self.check())
 
+    def test_step_numbers_must_be_strictly_increasing(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        original = copy.deepcopy(job["steps"])
+        self.assertTrue(self.check())
+        for reordered in (list(reversed(original)),
+                          [original[1], original[0], *original[2:]]):
+            job["steps"] = copy.deepcopy(reordered)
+            self.assertFalse(self.check())
+        job["steps"] = original
+        self.assertTrue(self.check())
+
     def test_new_mandatory_step_cannot_be_skipped_but_optional_step_can(self):
         job = self.jobs[self.runs[0]["id"]][0]
         step = dict(name="Mandatory future safety regression", number=len(job["steps"]) + 1,
