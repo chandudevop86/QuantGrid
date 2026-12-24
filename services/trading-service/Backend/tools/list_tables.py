@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import re
 import sys
-from urllib.parse import urlsplit
 
 from sqlalchemy import inspect
 from sqlalchemy.exc import SQLAlchemyError
