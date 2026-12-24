@@ -6,7 +6,6 @@ QuantGrid Database Statistics Tracker
 
 from __future__ import annotations
 
-import re
 import sys
 from typing import Any, Sequence
 from sqlalchemy import text
