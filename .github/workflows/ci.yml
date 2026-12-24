@@ -197,6 +197,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
         working-directory: apps/frontend
+      - name: Frontend npm audit
+        run: npm audit --audit-level=high
+        working-directory: apps/frontend
       - name: Frontend unit tests
         run: npm test
         working-directory: apps/frontend

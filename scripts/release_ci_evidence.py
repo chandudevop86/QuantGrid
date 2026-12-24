@@ -35,7 +35,7 @@ REQUIRED_STEPS = {
             "Mandatory P0 node-level regression evidence",
             "Mandatory WebSocket session revocation regression", "Production runtime regression tests",
         },
-        "Frontend build": {"Frontend unit tests", "Frontend accessibility tests",
+        "Frontend build": {"Frontend npm audit", "Frontend unit tests", "Frontend accessibility tests",
                            "Frontend build", "Frontend Playwright smoke tests"},
         "Docker build validation": {"Validate infrastructure docker compose config",
                                     "Validate app docker compose config"},

@@ -12,6 +12,7 @@ class MandatoryRuntimePinTests(unittest.TestCase):
         for job in ("Backend quality gates", "Production Python 3.14 compatibility"):
             with self.subTest(job=job):
                 self.assertTrue(expected.issubset(REQUIRED_STEPS["CI"][job]))
+        self.assertIn("Frontend npm audit", REQUIRED_STEPS["CI"]["Frontend build"])
 
 
 if __name__ == "__main__":
