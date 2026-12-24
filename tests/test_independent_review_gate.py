@@ -20,9 +20,13 @@ class ReviewGateTests(unittest.TestCase):
         self.prompt = "test configured read-only reviewer instructions"
         self.digest = hashlib.sha256(self.prompt.encode()).hexdigest()
         self.task = dict(id="reviewer", thread_mode="new_chat", prompt=self.prompt,
-                         run_details=dict(last_run=dict(id="run", recorded_status="completed", chat_ref=chat),
+                         run_details=dict(last_run=dict(id="run", recorded_status="completed", chat_ref=chat,
+                                                        started_at="2026-12-20T13:30:00Z",
+                                                        completed_at="2026-12-20T13:31:00Z"),
                                           latest_result=dict(run_id="run", chat_ref=chat,
-                                                             content_truncated=False, is_failure_message=False)))
+                                                             content_truncated=False, is_failure_message=False,
+                                                             created_at="2026-12-20T13:30:55Z",
+                                                             completed_at="2026-12-20T13:31:00Z")))
         self.snapshot = dict(number=244, state="open", head_sha=self.head,
                              base_sha=self.base, base="main", head_repo_full_name=REPOSITORY)
         self.runs = [dict(name=name, status="completed", conclusion="success", id=i,
@@ -50,11 +54,12 @@ class ReviewGateTests(unittest.TestCase):
         self.fetch_runs = lambda head: self.runs
         self.report = dict(run_id="run", reviews=[self.review])
 
-    def check(self):
-        self.task["run_details"]["latest_result"]["content_text"] = json.dumps(self.report)
+    def check(self, content=None, cutoff="2026-12-20T13:29:00Z"):
+        self.task["run_details"]["latest_result"]["content_text"] = (
+            json.dumps(self.report) if content is None else content)
         return review_gate(fetch_task=self.fetch_task, fetch_pr=self.fetch_pr,
                            fetch_runs=self.fetch_runs, fetch_base=self.fetch_base, fetch_jobs=self.fetch_jobs, reviewer_id="reviewer",
-                           reviewer_prompt_sha256=self.digest, executive_chat_id="exec",
+                           reviewer_prompt_sha256=self.digest, reviewer_prompt_not_before=cutoff, executive_chat_id="exec",
                            head=self.head, base=self.base, pr=244)
 
     def test_valid(self):
@@ -245,4 +250,63 @@ class ReviewGateTests(unittest.TestCase):
                 self.assertFalse(self.check())
             step.clear()
             step.update(original)
+        self.assertTrue(self.check())
+
+    def test_review_before_current_prompt_is_refused(self):
+        self.assertFalse(self.check(cutoff="2026-12-20T13:30:01Z"))
+
+    def test_stale_retry_result_with_same_run_id_is_refused(self):
+        self.task["run_details"]["latest_result"]["created_at"] = "2026-12-20T13:29:59Z"
+        self.assertFalse(self.check())
+
+    def test_record_changes_during_ci_retrieval_are_refused(self):
+        first = self.task
+        def fetch_task(_):
+            if not hasattr(self, "_seen"):
+                self._seen = True
+                return first
+            changed = copy.deepcopy(first)
+            changed["run_details"]["latest_result"]["content_text"] = "{}"
+            return changed
+        self.fetch_task = fetch_task
+        self.assertFalse(self.check())
+
+    def test_prompt_changes_during_ci_retrieval_are_refused(self):
+        first = self.task
+        def fetch_task(_):
+            if not hasattr(self, "_seen"):
+                self._seen = True
+                return first
+            changed = copy.deepcopy(first)
+            changed["prompt"] = "untrusted new instructions"
+            return changed
+        self.fetch_task = fetch_task
+        self.assertFalse(self.check())
+
+    def test_exact_literal_json_chat_envelope(self):
+        raw = json.dumps(self.report)
+        self.assertTrue(self.check(content="<escape>" + raw + "</escape>"))
+        for content in ("before <escape>" + raw + "</escape>",
+                        "<escape>" + raw + "</escape> after",
+                        "<escape><escape>" + raw + "</escape></escape>",
+                        "```json\n" + raw + "\n```"):
+            self.assertFalse(self.check(content=content))
+
+    def test_ambiguous_or_nonstandard_json_is_refused(self):
+        raw = json.dumps(self.report)
+        for content in ('{"run_id":"other",' + raw[1:],
+                        raw.replace('"verdict": "PASS"', '"verdict": "HOLD", "verdict": "PASS"'),
+                        '{"unexpected": NaN,' + raw[1:]):
+            self.assertFalse(self.check(content=content))
+
+    def test_step_numbers_must_be_strictly_increasing(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        original = copy.deepcopy(job["steps"])
+        self.assertGreaterEqual(len(original), 2)
+        job["steps"] = copy.deepcopy(original)
+        job["steps"][0]["number"], job["steps"][1]["number"] = (
+            job["steps"][1]["number"], job["steps"][0]["number"]
+        )
+        self.assertFalse(self.check())
+        job["steps"] = original
         self.assertTrue(self.check())

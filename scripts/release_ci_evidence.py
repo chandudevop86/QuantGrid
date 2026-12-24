@@ -62,9 +62,14 @@ REQUIRED_STEPS = {
     "Isolated PostgreSQL Reservation Tests": {"postgres-reservations": {
         "Run real PostgreSQL concurrency and idempotency tests (no skips)",
     }},
-    "Independent review contract tests": {"contract": {
-        "Run python -m unittest discover -s tests -p 'test_independent_review_*.py'",
-    }},
+    "Independent review contract tests": {
+        "contract": {
+            "Run python -m unittest discover -s tests -p 'test_independent_review_*.py'",
+        },
+        "contract-python314": {
+            "Run python -m unittest discover -s tests -p 'test_independent_review_*.py'",
+        },
+    },
 }
 REQUIRED_JOBS = {workflow: set(jobs) for workflow, jobs in REQUIRED_STEPS.items()}
 
