@@ -17,8 +17,8 @@ class ProviderSnapshot:
     ask: float | None = None
     volume: float | None = None
 
-    timestamp: datetime | None = None
-    feed_delay_seconds: int = 0
+    timestamp: datetime | str | None = None
+    feed_delay_seconds: float | None = None
 
     exchange: str = "NSE"
 

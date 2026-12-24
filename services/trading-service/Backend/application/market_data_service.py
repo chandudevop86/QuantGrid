@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 from datetime import datetime, timezone
 from typing import Any
@@ -66,7 +67,7 @@ class MarketDataService:
         self._assert_provider_allowed(mode)
         key = self._cache_key("ltp", symbol.upper())
         cached = self._cache_get(key)
-        if cached:
+        if cached and self._is_fresh(cached.get("timestamp")):
             observe_market_data_cache(self.provider.provider_name, "ltp", True)
             return {**cached, "cache_status": "fresh"}
         observe_market_data_cache(self.provider.provider_name, "ltp", False)
@@ -81,10 +82,17 @@ class MarketDataService:
             raise
         normalized = self._normalize_ltp_payload(symbol, payload)
         self._validate_ltp(normalized, mode=mode)
-        self._cache_set(key, normalized)
-        observe_market_data_tick(self.provider.provider_name, symbol)
+        quote_fresh = self._is_fresh(normalized.get("timestamp"))
+        if quote_fresh:
+            self._cache_set(key, normalized)
+            observe_market_data_tick(self.provider.provider_name, symbol)
+        else:
+            normalized["provider_warning"] = (
+                normalized.get("provider_warning")
+                or "exchange_quote_timestamp_unverified"
+            )
         observe_market_data_delay(self.provider.provider_name, symbol, normalized.get("feed_delay_seconds"))
-        return {**normalized, "cache_status": "fresh"}
+        return {**normalized, "cache_status": "fresh" if quote_fresh else "unverified"}
     def get_consensus_ltp(
         self,
         symbol: str,
@@ -212,7 +220,7 @@ class MarketDataService:
         )
         fresh = bool(
             (ltp_payload or {}).get("cache_status") == "fresh"
-            or (candle_payload or {}).get("fresh")
+            and (candle_payload or {}).get("fresh")
         )
         feed_fresh = fresh and not errors
         live_suitable = bool(self.provider.live_suitable and not errors)
@@ -263,7 +271,8 @@ class MarketDataService:
 
     def _normalize_ltp_payload(self, symbol: str, payload: dict[str, Any]) -> dict[str, Any]:
         ltp = payload.get("ltp", payload.get("price"))
-        timestamp = payload.get("timestamp") or _utc_now()
+        # Never replace a missing exchange quote time with local fetch time.
+        timestamp = payload.get("timestamp")
         delay = _feed_delay_seconds(timestamp)
         return {
             **payload,
@@ -281,8 +290,12 @@ class MarketDataService:
         }
 
     def _validate_ltp(self, payload: dict[str, Any], *, mode: str) -> None:
-        if payload["ltp"] is None or float(payload["ltp"]) <= 0:
-            raise MarketDataProviderError("Market data LTP is zero or missing.")
+        try:
+            ltp = float(payload["ltp"])
+        except (TypeError, ValueError, OverflowError):
+            ltp = float("nan")
+        if not math.isfinite(ltp) or ltp <= 0:
+            raise MarketDataProviderError("Market data LTP must be finite and positive.")
         if mode == "live":
             exchange_timezone = str(payload.get("exchange_timezone") or "")
             if exchange_timezone != "Asia/Kolkata":
@@ -351,16 +364,20 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _feed_delay_seconds(timestamp: Any) -> int | None:
-    if not timestamp:
+def _feed_delay_seconds(timestamp: Any) -> float | None:
+    if timestamp is None:
         return None
     try:
-        parsed = timestamp if isinstance(timestamp, datetime) else datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
-    except ValueError:
+        if isinstance(timestamp, (int, float)) and not isinstance(timestamp, bool):
+            parsed = datetime.fromtimestamp(float(timestamp), timezone.utc)
+        else:
+            parsed = timestamp if isinstance(timestamp, datetime) else datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError, OverflowError, OSError):
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return max(0, int((datetime.now(timezone.utc) - parsed.astimezone(timezone.utc)).total_seconds()))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    age = (datetime.now(timezone.utc) - parsed.astimezone(timezone.utc)).total_seconds()
+    return age if age >= 0 else None
 
 
 def _candles_fresh(candles: list[dict[str, Any]], interval: str) -> bool:
