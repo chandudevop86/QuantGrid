@@ -7,21 +7,20 @@ import subprocess
 from urllib.request import urlopen
 
 
-REPOSITORY = "chandudevop86/QuantGrid"
+# Support both the existing direct script entry point and package imports.
+if __package__:
+    from .release_ci_evidence import (
+        REPOSITORY, REQUIRED_JOBS as REVIEW_JOBS, WORKFLOW_PATHS, verified_jobs,
+    )
+else:
+    from release_ci_evidence import (
+        REPOSITORY, REQUIRED_JOBS as REVIEW_JOBS, WORKFLOW_PATHS, verified_jobs,
+    )
+
 OWNER = "chandudevop86"
 OWNER_ID = "216573508"
-REQUIRED_JOBS = {
-    "ci.yml": {
-        "ai-gateway", "ai-pgvector", "Backend quality gates",
-        "Production Python 3.14 compatibility", "Frontend build",
-        "Docker build validation", "Terraform validation",
-    },
-    "security.yml": {"DevSecOps security gates"},
-    "codeql.yml": {"Analyze (python)", "Analyze (javascript-typescript)"},
-    "ethical-hacker-agent.yml": {"defensive-scan"},
-    "ai-readiness.yml": {"readiness"},
-    "postgres-reservations.yml": {"postgres-reservations"},
-}
+WORKFLOW_NAMES = {path.rsplit("/", 1)[-1]: name for name, path in WORKFLOW_PATHS.items()}
+REQUIRED_JOBS = {filename: REVIEW_JOBS[name] for filename, name in WORKFLOW_NAMES.items()}
 
 
 class DeploymentRefused(RuntimeError):
@@ -57,7 +56,8 @@ def github_api(endpoint):
 
 def complete_list(payload, key):
     entries = payload[key]
-    if not isinstance(entries, list) or len(entries) != payload["total_count"]:
+    if (not isinstance(entries, list) or type(payload["total_count"]) is not int
+            or len(entries) != payload["total_count"]):
         raise DeploymentRefused(f"Incomplete or invalid GitHub {key} response")
     return entries
 
@@ -68,7 +68,8 @@ def verify_main(sha, api):
 
 
 def verify_workflows(sha, api):
-    for workflow, required_jobs in REQUIRED_JOBS.items():
+    seen_run_ids = set()
+    for workflow, name in WORKFLOW_NAMES.items():
         endpoint = (
             f"repos/{REPOSITORY}/actions/workflows/{workflow}/runs"
             f"?head_sha={sha}&branch=main&event=push&per_page=100"
@@ -78,24 +79,30 @@ def verify_workflows(sha, api):
             run["head_sha"] != sha
             or run["head_branch"] != "main"
             or run["event"] != "push"
+            or run["name"] != name
+            or run["path"] != WORKFLOW_PATHS[name]
+            or run["repository"]["full_name"] != REPOSITORY
+            or type(run["id"]) is not int or run["id"] <= 0
+            or type(run["run_number"]) is not int or run["run_number"] <= 0
+            or type(run["run_attempt"]) is not int or run["run_attempt"] <= 0
             for run in runs
         ):
             raise DeploymentRefused(f"{workflow}: missing or mismatched exact-main push run")
+        run_ids = {run["id"] for run in runs}
+        run_numbers = {run["run_number"] for run in runs}
+        # A run number uniquely identifies a workflow run; attempts rerun that
+        # same ID. Ties between distinct IDs are ambiguous even if both pass.
+        if (len(run_ids) != len(runs) or len(run_numbers) != len(runs)
+                or seen_run_ids.intersection(run_ids)):
+            raise DeploymentRefused(f"{workflow}: duplicate or ambiguous run records")
+        seen_run_ids.update(run_ids)
         latest = max(runs, key=lambda run: (run["run_number"], run["run_attempt"]))
         if latest["status"] != "completed" or latest["conclusion"] != "success":
             raise DeploymentRefused(f"{workflow}: latest attempt did not pass")
         run_id, attempt = latest["id"], latest["run_attempt"]
-        jobs = complete_list(
-            api(f"repos/{REPOSITORY}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"),
-            "jobs",
-        )
-        names = [job["name"] for job in jobs]
-        if (
-            not required_jobs.issubset(names)
-            or len(names) != len(set(names))
-            or any(job["status"] != "completed" or job["conclusion"] != "success" for job in jobs)
-        ):
-            raise DeploymentRefused(f"{workflow}: required jobs missing or not successful")
+        payload = api(f"repos/{REPOSITORY}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+        if not verified_jobs(payload, latest, sha):
+            raise DeploymentRefused(f"{workflow}: missing, unsuccessful or mismatched jobs/mandatory steps")
         print(f"Verified {workflow}, run {run_id}, attempt {attempt}, SHA {sha}")
 
 
