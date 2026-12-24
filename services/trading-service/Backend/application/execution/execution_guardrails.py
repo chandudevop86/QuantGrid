@@ -13,6 +13,7 @@ from fastapi import (
 from Backend.application.broker_circuit_breaker import broker_circuit_status
 from Backend.application.kill_switch import kill_switch_status
 from Backend.application.candle_validation import validate_live_candle
+from Backend.application.market_data_readiness import apply_ingestion_outcome, stored_market_data_readiness
 from Backend.application.execution.broker_execution import _broker_session_valid
 from Backend.infrastructure.broker.broker_client import (
     broker_client_for_mode
@@ -236,6 +237,16 @@ def _live_guardrail_failure(
 
     if stop_failure:
         return stop_failure
+
+    # A valid-looking candle is insufficient when this symbol's ingestion has
+    # not been verified. Check the selected order symbol, never a default index.
+    symbol = str(getattr(signal, "symbol", "") or "").strip().upper()
+    if not symbol:
+        return "Live trading requires a verified market data symbol."
+    latest = candles_1m[-1].get("timestamp") if candles_1m else None
+    readiness = apply_ingestion_outcome(stored_market_data_readiness(latest), symbol, "1m")
+    if not readiness.get("execution_fresh"):
+        return "Live trading requires verified completed market data and ingestion."
 
     # ------------------------------------------------------------------
     # Passed all guardrails

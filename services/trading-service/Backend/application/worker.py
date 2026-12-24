@@ -10,6 +10,7 @@ import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Callable
+from uuid import uuid4
 
 
 from Backend.application.broker_reconciliation import reconcile_broker_state
@@ -79,8 +80,9 @@ from Backend.domain.market_data.provider import MarketDataProviderError
 from Backend.application.candle_validation import get_market_session, normalize_timestamp, validation_settings
 
 from Backend.application.market_data_store import (
-    store_candles
+    store_candles, latest_candles
 )
+from Backend.application.market_data_readiness import stored_market_data_readiness, publish_ingestion_outcome, apply_ingestion_outcome
 
 from Backend.application.notification_retry import NotificationRetryWorker
 from Backend.application.worker_progress import record_worker_progress
@@ -300,6 +302,11 @@ def _run_candle_ingestion():
 
 
     for symbol in symbols:
+        # Invalidate the previous success before attempting a new ingestion.
+        attempt_id = uuid4().hex
+        if not publish_ingestion_outcome(symbol, interval, False, attempt_id):
+            logger.error("candle_ingestion_publication_failed symbol=%s interval=%s", symbol, interval)
+            continue
 
         try:
             response = service.get_candles(
@@ -317,6 +324,10 @@ def _run_candle_ingestion():
             )
             continue
 
+
+        if response.get("provider_error"):
+            logger.warning("candle_ingestion_provider_fallback symbol=%s interval=%s", symbol, interval)
+            continue
 
         candles = response.get(
             "candles",
@@ -336,7 +347,7 @@ def _run_candle_ingestion():
 
 
 
-        store_candles(
+        persisted = store_candles(
             symbol=symbol,
             market_symbol=response.get(
                 "market_symbol"
@@ -347,11 +358,19 @@ def _run_candle_ingestion():
         )
 
 
+        if persisted <= 0:
+            logger.warning("candle_ingestion_no_accepted_rows symbol=%s interval=%s", symbol, interval)
+            continue
+        if not publish_ingestion_outcome(symbol, interval, True, attempt_id):
+            logger.error("candle_ingestion_publication_failed symbol=%s interval=%s", symbol, interval)
+            continue
         logger.info(
-            "candle_ingestion_completed symbol=%s interval=%s candles=%s source=%s",
+            "candle_ingestion_completed symbol=%s interval=%s received=%s persisted_upserts=%s rejected=%s source=%s",
             symbol,
             interval,
             len(candles),
+            persisted,
+            len(candles) - persisted,
             _candle_storage_source(response),
         )
         
@@ -414,6 +433,7 @@ def _run_auto_paper_job(
     results: dict[str, Any] = {}
 
 
+    snapshot: dict = {}
     for strategy_name in strategies:
 
         record_worker_progress("auto_paper_strategy")
@@ -467,7 +487,7 @@ def _run_auto_paper_job(
 
             results[strategy_name] = (
                 run_live_analysis(
-                    live_payload
+                    live_payload, snapshot=snapshot
                 )
             )
 
@@ -1101,17 +1121,12 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
     if not get_market_session().market_live:
         return {"status": "outside_market_hours", "execution_mode": "paper"}
 
-    service = get_market_data_service()
     results: dict[str, Any] = {}
+    opening_deadlines: list[str] = []
 
     for symbol in _auto_paper_symbols():
         try:
-            response = service.get_candles(
-                symbol,
-                interval="1m",
-                period="1d",
-                limit=2,
-            )
+            response = {"candles": latest_candles(symbol, "1m", 2)}
         except Exception:
             logger.exception("Automatic paper market data failed symbol=%s", symbol)
             results[symbol] = {"status": "market_data_error"}
@@ -1132,7 +1147,25 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
         latest_at = normalize_timestamp(latest_candle)
         now = datetime.now(timezone.utc).astimezone(latest_at.tzinfo) if latest_at else None
         max_age = validation_settings().reject_after_seconds
-        if latest_at is None or now is None or not (0 <= (now - latest_at).total_seconds() <= max_age):
+        if latest_at is None or now is None:
+            results[symbol] = {"status": "stale_candle", "latest_candle": latest_candle}
+            continue
+
+        readiness = apply_ingestion_outcome(stored_market_data_readiness(latest_at), symbol, "1m")
+        # The verified prior-session close may be readable before the first
+        # completed candle arrives. Never run strategies or mark it scanned.
+        if (readiness.get("reason") == "opening_bar_pending"
+                and readiness.get("healthy") is True
+                and readiness.get("execution_fresh") is False):
+            deadline = readiness.get("opening_pending_until")
+            until = normalize_timestamp(deadline)
+            if until is not None and now < until:
+                opening_deadlines.append(until.astimezone(timezone.utc).isoformat())
+                results[symbol] = {"status": "opening_bar_pending", "latest_candle": latest_candle}
+                continue
+
+        if (not (0 <= (now - latest_at).total_seconds() <= max_age)
+                or readiness.get("execution_fresh") is not True):
             results[symbol] = {"status": "stale_candle", "latest_candle": latest_candle}
             continue
 
@@ -1161,6 +1194,8 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
         analyses = results[symbol].get("strategies", {"single": results[symbol]})
         if any("error" in analysis for analysis in analyses.values()):
             results[symbol]["status"] = "analysis_error"
+        elif any(str(analysis.get("auto_trade_blocked_reason") or "").startswith(("MARKET_DATA_NOT_EXECUTABLE", "MARKET_NOT_LIVE_FOR_EXECUTION")) for analysis in analyses.values()):
+            results[symbol]["status"] = "stale_candle"
         elif not analyses or any(
             type(analysis.get("candles_analyzed")) is not int
             or analysis["candles_analyzed"] < 30
@@ -1174,14 +1209,15 @@ def _run_periodic_auto_paper() -> dict[str, Any]:
             _LAST_AUTO_PAPER_INSUFFICIENT.pop(symbol, None)
             _LAST_AUTO_PAPER_CANDLE[symbol] = latest_candle
 
-    return {
-        "status": "partial_failure" if any(
-            result.get("status") in {"market_data_error", "analysis_error", "insufficient_history", "no_market_data", "missing_candle_timestamp", "stale_candle"}
-            for result in results.values()
-        ) else "completed",
-        "execution_mode": "paper",
-        "symbols": results,
-    }
+    failed = any(
+        result.get("status") in {"market_data_error", "analysis_error", "insufficient_history", "no_market_data", "missing_candle_timestamp", "stale_candle"}
+        for result in results.values()
+    )
+    status = "partial_failure" if failed else "opening_bar_pending" if opening_deadlines else "completed"
+    outcome = {"status": status, "execution_mode": "paper", "symbols": results}
+    if status == "opening_bar_pending":
+        outcome["opening_pending_until"] = min(opening_deadlines)
+    return outcome
 
 
 def _narrative_loop_enabled():
@@ -1410,7 +1446,10 @@ def run_worker_loop(
                 if any(item.get("status") in {"no_market_data", "stale_candle", "missing_candle_timestamp"}
                        for item in result.get("symbols", {}).values()):
                     scan_status = "degraded"
-                record_worker_progress("auto_paper_scan", scan_status=scan_status)
+                record_worker_progress(
+                    "auto_paper_scan", scan_status=scan_status,
+                    opening_pending_until=result.get("opening_pending_until"),
+                )
             except Exception:
                 logger.exception("Automatic paper scan failed")
                 record_worker_progress("auto_paper_scan", scan_status="failed")

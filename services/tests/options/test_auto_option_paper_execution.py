@@ -250,3 +250,23 @@ def test_concurrent_signal_replays_one_durable_option_fill(execution, monkeypatc
     with sqlite3.connect(execution.path) as db:
         for table in ("option_paper_orders", "option_paper_positions", "option_paper_audit"):
             assert db.execute("SELECT count(*) FROM " + table).fetchone()[0] == 1
+
+
+def test_scanner_candle_expiring_during_quote_fetch_blocks_new_fill(execution, monkeypatch):
+    ready = True
+    original = service.contract_quotes
+
+    def fetch(ids):
+        nonlocal ready
+        result = original(ids)
+        ready = False
+        return result
+
+    monkeypatch.setattr(service, "contract_quotes", fetch)
+    result = service.execute_option_paper(
+        execution.signal, capital=100000, risk_pct=1, rr_ratio=2,
+        candle_ready=lambda: ready,
+    )
+    assert result["status"] == "no_trade"
+    assert result["reason"] == "MARKET_DATA_NOT_EXECUTABLE: COMPLETED_CANDLE_REQUIRED"
+    assert list_option_positions(execution.path) == []
