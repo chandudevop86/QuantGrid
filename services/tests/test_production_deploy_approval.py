@@ -260,6 +260,15 @@ class TestProductionDeployApproval(unittest.TestCase):
                             with self.assertRaises(gate.DeploymentRefused):
                                 gate.preflight(ENV, fresh, lambda: HEALTH)
 
+    def test_reordered_unique_step_numbers_are_refused(self):
+        api = FakeGitHub()
+        backend = next(job for job in api.jobs[1] if job["name"] == "Backend quality gates")
+        self.assertGreaterEqual(len(backend["steps"]), 3)
+        backend["steps"][1]["number"] = 3
+        backend["steps"][2]["number"] = 2
+        with self.assertRaises(gate.DeploymentRefused):
+            gate.preflight(ENV, api, lambda: HEALTH)
+
     def test_wrong_run_and_job_provenance_refused(self):
         for field, value in (("name", "other"), ("path", ".github/workflows/other.yml"),
                              ("repository", {"full_name": "another/repo"})):
