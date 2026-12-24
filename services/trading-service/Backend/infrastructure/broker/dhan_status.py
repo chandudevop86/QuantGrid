@@ -5,6 +5,7 @@ import os
 import base64
 import hashlib
 import threading
+import stat
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -31,6 +32,9 @@ def _masked(value: str | None) -> str | None:
 
 def dhan_credentials() -> dict[str, str | None]:
     with DHAN_CREDENTIAL_LOCK:
+        shared = os.getenv("QUANTGRID_DHAN_SHARED_ENV_FILE")
+        if shared:
+            return _read_shared_credentials(shared)
         return {
             "client_id": os.getenv("QUANTGRID_BROKER_CLIENT_ID") or os.getenv("DHAN_CLIENT_ID"),
             "access_token": os.getenv("QUANTGRID_BROKER_ACCESS_TOKEN") or os.getenv("DHAN_ACCESS_TOKEN"),
@@ -203,3 +207,31 @@ def cached_dhan_profile(timeout: float = 3.0, max_age_seconds: float = 30.0) -> 
             status=dict(status),
         )
         return status
+
+
+def _read_shared_credentials(path: str) -> dict[str, str | None]:
+    """Read one atomic file snapshot; never fall back to stale process credentials."""
+    missing = {"client_id": None, "access_token": None}
+    keys = {"QUANTGRID_BROKER_CLIENT_ID": "client_id", "QUANTGRID_BROKER_ACCESS_TOKEN": "access_token"}
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                return missing
+            raw = stream.read(262145)
+        if len(raw) > 262144:
+            return missing
+        values = {}
+        for line in raw.decode("utf-8").splitlines():
+            key, sep, value = line.partition("=")
+            key = key.strip()
+            if sep and key in keys:
+                name = keys[key]
+                value = value.strip()
+                if name in values or not value or any(ch.isspace() or ch in "\\\"'\x00" for ch in value):
+                    return missing
+                values[name] = value
+        return values if set(values) == set(missing) else missing
+    except (OSError, ValueError):
+        return missing

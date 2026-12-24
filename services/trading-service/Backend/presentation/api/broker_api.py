@@ -435,8 +435,12 @@ def broker_status(_role: str = Depends(require_roles("admin", "developer", "trad
         settings = reload_settings()
     provider = settings.broker_provider or "none"
 
-    if provider == Provider.DHAN:
+    # Discover file-only Dhan installations for status checks without changing
+    # execution settings or overriding another configured provider.
+    shared = bool(os.getenv("QUANTGRID_DHAN_SHARED_ENV_FILE"))
+    if provider == Provider.DHAN or (shared and not env_provider and not settings.broker_provider):
         status = cached_dhan_profile()
+        status["shared_credentials"] = shared
     elif provider == "none":
         status = {
             "provider": "none",
@@ -557,6 +561,9 @@ def dhan_login(payload: DhanLoginRequest, _role: str = Depends(require_roles("ad
         # Authorize before mutating process-wide credentials. A rejected request
         # must not alter the broker used by other sessions in this process.
         raise HTTPException(status_code=403, detail="Only admins or ops can change global Dhan credentials.")
+    shared = os.getenv("QUANTGRID_DHAN_SHARED_ENV_FILE")
+    if shared and not payload.persist:
+        raise HTTPException(status_code=400, detail="Shared Dhan credentials require persistent publication.")
     credentials = {"client_id": payload.client_id.strip(), "access_token": payload.access_token.strip()}
     # Environment files are line-oriented; reject injected configuration lines.
     if any(not value or any(char in value for char in ("\r", "\n", "\x00"))
@@ -573,9 +580,10 @@ def dhan_login(payload: DhanLoginRequest, _role: str = Depends(require_roles("ad
     }
     with DHAN_CREDENTIAL_LOCK:
         if payload.persist:
-            _write_env_values(_env_file_path(), values)
+            _write_env_values(Path(shared) if shared else _env_file_path(), values)
         os.environ.update(values)
         settings = reload_settings()
+    status["shared_credentials"] = bool(shared)
     status["saved"] = bool(payload.persist)
     status["live_trading_enabled"] = settings.live_trading_enabled
     status["broker_live_enabled"] = settings.broker_live_enabled
