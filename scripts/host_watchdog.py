@@ -125,6 +125,20 @@ def scanner_status(*, now: datetime | None = None) -> dict:
         return {"name": "auto_paper_scanner", "ok": False, "reason": "scanner_disabled"}
     if any(age < -5 or age > threshold for age in ages):
         return {"name": "auto_paper_scanner", "ok": False, "reason": "scan_progress_stale"}
+    if progress.get("last_scan_status") == "opening_bar_pending":
+        # A pending scan is not a successful scan. Accept the worker's bounded
+        # first-bar deadline only for the current session; alert on expiry.
+        try:
+            deadline = datetime.fromisoformat(progress["opening_pending_until"])
+            completed = datetime.fromisoformat(progress["last_scan_completed_at"])
+            opening = datetime.combine(clock.date(), time(9, 15), IST)
+            valid = (deadline.tzinfo is not None and completed.tzinfo is not None
+                     and opening <= completed <= clock < deadline
+                     and deadline <= opening + timedelta(seconds=threshold))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            valid = False
+        return {"name": "auto_paper_scanner", "ok": valid,
+                "reason": "opening_bar_pending" if valid else "opening_bar_pending_expired_or_invalid"}
     failed = progress.get("last_scan_status") in {"failed", "partial_failure", "degraded"}
     return {"name": "auto_paper_scanner", "ok": not failed,
             "reason": "scan_failed" if failed else "progress_current"}

@@ -77,6 +77,13 @@ def _fresh_worker_readiness(monkeypatch):
         "stored_market_data_readiness",
         lambda latest: {"healthy": True, "execution_fresh": True, "market_live": True, "market_status": "LIVE MARKET"},
     )
+    # Tests that model a fresh candle also need a verified ingestion lease.
+    get_json = broker_api.redis_service.get_json
+    monkeypatch.setattr(
+        broker_api.redis_service,
+        "get_json",
+        lambda key: {"healthy": True} if key == "quantgrid:ingestion:outcome:v2:NIFTY:1m" else get_json(key),
+    )
     monkeypatch.setattr(
         broker_api,
         "_worker_readiness",
@@ -553,6 +560,15 @@ def test_live_guardrail_rejection_writes_audit_log(monkeypatch):
 
 def test_live_guardrail_allows_when_all_checks_pass(monkeypatch):
     from Backend.presentation.api import execution as execution_api
+    from Backend.application.execution import execution_guardrails
+
+    monkeypatch.setenv("QUANTGRID_ALLOW_APP_MANAGED_STOPS", "true")
+    monkeypatch.setenv("QUANTGRID_EXIT_MONITOR_ENABLED", "true")
+    monkeypatch.setenv("QUANTGRID_EXIT_MONITOR_MODE", "live")
+    monkeypatch.setenv("QUANTGRID_EXIT_MONITOR_INTERVAL_SECONDS", "5")
+    monkeypatch.setattr(execution_guardrails, "stored_market_data_readiness", lambda latest: {
+        "healthy": True, "execution_fresh": True, "market_live": True,
+    })
 
     monkeypatch.setattr(execution_api, "_broker_session_valid", lambda settings: True)
     monkeypatch.setattr(execution_api, "kill_switch_status", lambda: {"active": False})
@@ -561,7 +577,7 @@ def test_live_guardrail_allows_when_all_checks_pass(monkeypatch):
     actor = SimpleNamespace(role="trader")
     settings = _live_settings()
     risk = SimpleNamespace(allowed=True, reason="OK", details={"daily_pnl": 0, "max_daily_loss": 1000})
-    assert execution_api._live_guardrail_failure(request=request, actor=actor, settings=settings, candles_1m=_fresh_candle(), risk_decision=risk) is None
+    assert execution_api._live_guardrail_failure(request=request, actor=actor, settings=settings, candles_1m=_fresh_candle(), risk_decision=risk, signal=_signal()) is None
 
 
 def test_live_guardrail_rejects_app_managed_stops_by_default(monkeypatch):
@@ -590,6 +606,11 @@ def test_live_guardrail_rejects_app_managed_stops_by_default(monkeypatch):
 
 def test_live_guardrail_allows_app_managed_stops_when_explicitly_enabled(monkeypatch):
     from Backend.presentation.api import execution as execution_api
+    from Backend.application.execution import execution_guardrails
+
+    monkeypatch.setattr(execution_guardrails, "stored_market_data_readiness", lambda latest: {
+        "healthy": True, "execution_fresh": True, "market_live": True,
+    })
 
     monkeypatch.setenv("QUANTGRID_ALLOW_APP_MANAGED_STOPS", "true")
     monkeypatch.setenv("QUANTGRID_EXIT_MONITOR_ENABLED", "true")
@@ -1096,3 +1117,154 @@ def test_trading_readiness_blocks_when_operational_dependency_is_unhealthy(monke
     assert result["live"]["technical_ready"] is False
     assert "redis_healthy" in result["live"]["blockers"]
     assert result["live"]["operational"]["redis"]["healthy"] is False
+
+
+def test_trading_readiness_blocks_healthy_opening_pending(monkeypatch):
+    from Backend.presentation.api import broker_api
+
+    class Capabilities:
+        broker_native_protective_stop = True
+        live_execution_ready = True
+
+    monkeypatch.setattr(broker_api, "broker_circuit_status", lambda: {"active": False})
+    monkeypatch.setattr(
+        broker_api,
+        "reconciliation_status",
+        lambda: {"last_run_at": "2026-10-20T03:00:00+00:00", "needs_review": 0, "errors": []},
+    )
+    monkeypatch.setattr(
+        broker_api,
+        "stored_market_data_readiness",
+        lambda latest: {
+            "healthy": True,
+            "execution_fresh": False,
+            "market_live": True,
+            "market_status": "LIVE MARKET",
+            "reason": "opening_bar_pending",
+        },
+    )
+    monkeypatch.setattr(
+        "Backend.infrastructure.broker.registry.create_broker_adapter",
+        lambda provider: object(),
+    )
+    monkeypatch.setattr(broker_api, "broker_capabilities", lambda client: Capabilities())
+
+    result = broker_api._trading_readiness(_live_settings())
+
+    assert result["live"]["technical_ready"] is False
+    assert result["live"]["technical_checks"]["market_data_execution_fresh"] is False
+    assert "market_data_execution_fresh" in result["live"]["blockers"]
+    assert result["live"]["market_data"]["reason"] == "opening_bar_pending"
+
+@pytest.mark.parametrize(
+    ("outcome", "execution_fresh", "reason"),
+    [
+        ({"healthy": False}, False, "provider_ingestion_failed"),
+        (None, False, "provider_ingestion_unverified"),
+        ({"healthy": "true"}, False, "provider_ingestion_unverified"),
+        ({"healthy": True}, True, "live_feed_fresh"),
+    ],
+)
+def test_trading_readiness_requires_verified_ingestion_lease(monkeypatch, outcome, execution_fresh, reason):
+    from Backend.presentation.api import broker_api
+
+    class Capabilities:
+        broker_native_protective_stop = True
+        live_execution_ready = True
+
+    monkeypatch.setattr(broker_api, "broker_circuit_status", lambda: {"active": False})
+    monkeypatch.setattr(
+        broker_api,
+        "reconciliation_status",
+        lambda: {"last_run_at": "2026-12-17T09:00:00+00:00", "needs_review": 0, "errors": []},
+    )
+    monkeypatch.setattr(
+        broker_api,
+        "_operational_readiness",
+        lambda: {
+            "database": {"healthy": True},
+            "redis": {"healthy": True},
+            "schema": {"current": True},
+            "kill_switch": {"healthy": True},
+            "job_queue": {"healthy": True},
+        },
+    )
+    monkeypatch.setattr(
+        broker_api, "stored_market_data_readiness",
+        lambda latest: {"healthy": True, "execution_fresh": True, "market_live": True,
+                        "reason": "live_feed_fresh"},
+    )
+
+    def get_outcome(key):
+        assert key == "quantgrid:ingestion:outcome:v2:NIFTY:1m"
+        return outcome
+
+    monkeypatch.setattr(broker_api.redis_service, "get_json", get_outcome)
+    monkeypatch.setattr("Backend.infrastructure.broker.registry.create_broker_adapter", lambda provider: object())
+    monkeypatch.setattr(broker_api, "broker_capabilities", lambda client: Capabilities())
+    monkeypatch.setenv("QUANTGRID_ALLOW_APP_MANAGED_STOPS", "false")
+
+    result = broker_api._trading_readiness(_live_settings(
+        live_trading_enabled=False, live_money_approved=False, broker_live_enabled=False,
+    ))
+    assert result["live"]["technical_checks"]["market_data_execution_fresh"] is execution_fresh
+    assert result["live"]["technical_ready"] is execution_fresh
+    assert result["live"]["market_data"]["reason"] == reason
+    assert ("market_data_execution_fresh" in result["live"]["blockers"]) is not execution_fresh
+    assert result["live"]["real_money_enabled"] is False
+    assert result["paper"]["available"] is True
+
+@pytest.mark.parametrize(
+    ("symbol", "offset", "outcome", "allowed"),
+    [
+        ("BANKNIFTY", 60, {"healthy": False}, False),
+        ("BANKNIFTY", 60, None, False),
+        ("BANKNIFTY", 60, {"healthy": "true"}, False),
+        ("BANKNIFTY", 60, {"healthy": True}, True),
+        ("BANKNIFTY", 30, {"healthy": True}, False),
+        ("BANKNIFTY", -60, {"healthy": True}, False),
+        ("BANKNIFTY", 600, {"healthy": True}, False),
+        (None, 60, {"healthy": True}, False),
+    ],
+)
+def test_direct_live_guardrail_requires_completed_symbol_ingestion(monkeypatch, symbol, offset, outcome, allowed):
+    from zoneinfo import ZoneInfo
+    from Backend.application.candle_validation import CandleValidationSettings
+    from Backend.application.market_data_readiness import stored_market_data_readiness
+    from Backend.application.execution import execution_guardrails as guard
+    from Backend.application.redis_service import redis_service
+
+    now = datetime(2026, 12, 17, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    settings = CandleValidationSettings(holidays=set(), reject_after_seconds=300, delayed_feed_tolerance_seconds=60)
+    monkeypatch.setattr(guard, "stored_market_data_readiness",
+                        lambda stamp: stored_market_data_readiness(stamp, now=now, settings=settings), raising=False)
+    monkeypatch.setattr(guard, "validate_live_candle", lambda *a, **k: _valid_candle_result())
+    monkeypatch.setattr(guard, "kill_switch_status", lambda: {"active": False})
+    monkeypatch.setattr(guard, "broker_circuit_status", lambda: {"active": False})
+    monkeypatch.setattr(guard, "_broker_session_valid", lambda _: True)
+    monkeypatch.setenv("QUANTGRID_ALLOW_APP_MANAGED_STOPS", "true")
+    monkeypatch.setenv("QUANTGRID_EXIT_MONITOR_ENABLED", "true")
+    monkeypatch.setenv("QUANTGRID_EXIT_MONITOR_MODE", "live")
+    monkeypatch.setenv("QUANTGRID_EXIT_MONITOR_INTERVAL_SECONDS", "5")
+    keys = []
+
+    def read(key):
+        keys.append(key)
+        if key == "quantgrid:ingestion:outcome:v2:BANKNIFTY:1m":
+            return outcome
+        return {"healthy": True}  # A different symbol's lease must not authorize this order.
+
+    monkeypatch.setattr(redis_service, "get_json", read)
+    result = guard._live_guardrail_failure(
+        request=SimpleNamespace(headers={}, url=SimpleNamespace(scheme="https")),
+        actor=SimpleNamespace(role="trader"),
+        settings=_live_settings(),
+        candles_1m=[{**_fresh_candle()[0], "timestamp": (now - timedelta(seconds=offset)).isoformat()}],
+        risk_decision=SimpleNamespace(allowed=True, reason="OK", details={}),
+        signal=_signal(symbol=symbol) if symbol else None,
+    )
+    assert (result is None) is allowed
+    if symbol:
+        assert keys == ["quantgrid:ingestion:outcome:v2:BANKNIFTY:1m"]
+    else:
+        assert keys == []

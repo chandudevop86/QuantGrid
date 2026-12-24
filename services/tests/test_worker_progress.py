@@ -21,3 +21,18 @@ def test_worker_progress_tracks_scan_completion_atomically(monkeypatch, tmp_path
     assert completed["last_scan_status"] == "completed"
     assert completed["last_scan_completed_at"] >= completed["last_scan_started_at"]
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_worker_progress_pending_deadline_cleared_on_terminal_scan(monkeypatch, tmp_path):
+    path = tmp_path / "progress.json"
+    monkeypatch.setenv("QUANTGRID_WORKER_PROGRESS_FILE", str(path))
+    monkeypatch.setattr(worker_progress, "_state", {})
+    deadline = "2026-12-18T03:47:00+00:00"
+    worker_progress.record_worker_progress("scan", scan_status="opening_bar_pending", opening_pending_until=deadline)
+    assert json.loads(path.read_text())["opening_pending_until"] == deadline
+    worker_progress.record_worker_progress("scan", scan_status="started")
+    assert json.loads(path.read_text())["opening_pending_until"] == deadline
+    worker_progress.record_worker_progress("scan", scan_status="failed")
+    failed = json.loads(path.read_text())
+    assert failed["last_scan_status"] == "failed"
+    assert "opening_pending_until" not in failed
