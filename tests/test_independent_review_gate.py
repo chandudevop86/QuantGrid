@@ -246,3 +246,24 @@ class ReviewGateTests(unittest.TestCase):
             step.clear()
             step.update(original)
         self.assertTrue(self.check())
+
+
+    def test_step_numbers_must_be_strictly_increasing(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        original = copy.deepcopy(job["steps"])
+        self.assertTrue(self.check())
+        reordered = copy.deepcopy(original)
+        if len(reordered) < 3:
+            reordered.extend([
+                dict(name="Optional first", number=len(reordered)+1,
+                     status="completed", conclusion="success"),
+                dict(name="Optional second", number=len(reordered)+2,
+                     status="completed", conclusion="success"),
+            ])
+        reordered[-2]["number"], reordered[-1]["number"] = (
+            reordered[-1]["number"], reordered[-2]["number"]
+        )
+        job["steps"] = reordered
+        self.assertFalse(self.check())
+        job["steps"] = original
+        self.assertTrue(self.check())
