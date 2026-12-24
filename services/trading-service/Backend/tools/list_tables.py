@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import re
 import sys
-from urllib.parse import urlsplit
 
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect
 from sqlalchemy.exc import SQLAlchemyError
 
 from Backend.core.database import SessionLocal
 from Backend.core.config import validate_security_config
+from Backend.tools.sql_identifier import count_table_rows
 
 
 class Color:
@@ -62,14 +61,8 @@ def main():
 
             for table in tables:
 
-                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table):
-                    raise ValueError(table)
-
                 try:
-                    rows = db.execute(
-                        text(f'SELECT COUNT(*) FROM "{table}"')  # nosec B608
-                    ).scalar()
-
+                    rows = count_table_rows(db, table)
                 except Exception:
                     rows = "N/A"
 
