@@ -29,6 +29,7 @@ from Backend.presentation.api.auth import current_user, init_auth_store, require
 from Backend.domain.security.models import User
 from Backend.presentation.api.metrics import prometheus_metrics_response
 from Backend.presentation.api.websocket_manager import manager
+from Backend.presentation.api.websocket_session import run_authenticated_websocket_loop
 from Backend.presentation.api.roles import require_roles
 from Backend.presentation.api.institutional_api import router as institutional_router
 
@@ -212,7 +213,7 @@ def create_app():
         from sqlalchemy import text
 
         from Backend.application.market_data_store import market_data_summary
-        from Backend.application.market_data_readiness import stored_market_data_readiness
+        from Backend.application.market_data_readiness import stored_market_data_readiness, apply_ingestion_outcome
         from Backend.domain.engine.strategy_engine import StrategyEngine
 
         db_status = {"healthy": True, "message": "Database query ok."}
@@ -227,7 +228,7 @@ def create_app():
 
         strategies = StrategyEngine().available()
         market_store = market_data_summary("NIFTY", "1m")
-        market_readiness = stored_market_data_readiness(market_store.get("latest_candle_at"))
+        market_readiness = apply_ingestion_outcome(stored_market_data_readiness(market_store.get("latest_candle_at")), "NIFTY", "1m")
         services = {
             "db": db_status,
             "redis": redis_status,
@@ -323,49 +324,35 @@ def create_app():
 
         if not await manager.connect(websocket, subprotocol="quantgrid"):
             return
+        async def verify_session():
+            await run_in_threadpool(current_user, f"Bearer {token}")
+
+        async def publish_dashboard():
+            payload = await run_in_threadpool(
+                _websocket_dashboard_payload, websocket_user_id
+            )
+            # Recheck authorization again immediately before sending data.
+            await verify_session()
+            if websocket.client_state == WebSocketState.CONNECTED:
+                await websocket.send_json({"type": "dashboard_status", "payload": payload})
+
         try:
-            while True:
-                try:
-                    # Expiry is enforced even while the client is sending frames.
-                    verify_token(token)
-                    await asyncio.wait_for(
-                        websocket.receive_text(),
-                        timeout=5
-                    )
-
-                except asyncio.TimeoutError:
-                    if websocket.client_state != WebSocketState.CONNECTED:
-                        manager.disconnect(websocket)
-                        break
-
-                    # Recheck the database-backed session before computing
-                    # dashboard data and again before delivering it.
-                    await run_in_threadpool(current_user, f"Bearer {token}")
-                    payload = await run_in_threadpool(
-                        _websocket_dashboard_payload,
-                        websocket_user_id
-                    )
-                    await run_in_threadpool(current_user, f"Bearer {token}")
-
-                    if websocket.client_state == WebSocketState.CONNECTED:
-                        await websocket.send_json(
-                            {
-                                "type": "dashboard_status",
-                                "payload": payload
-                            }
-                        )
+            await run_authenticated_websocket_loop(
+                receive=websocket.receive_text,
+                verify_token=lambda: verify_token(token),
+                verify_session=verify_session,
+                connected=lambda: websocket.client_state == WebSocketState.CONNECTED,
+                publish_dashboard=publish_dashboard,
+            )
 
         except HTTPException as exc:
-            try:
-                await websocket.close(code=4401 if exc.status_code == 401 else 4403,
-                                      reason="Session no longer authorized")
-            finally:
-                manager.disconnect(websocket)
+            await websocket.close(code=4401 if exc.status_code == 401 else 4403,
+                                  reason="Session no longer authorized")
         except WebSocketDisconnect:
-            manager.disconnect(websocket)
-
+            pass
         except Exception:
             logger.exception("websocket_endpoint_failed")
+        finally:
             manager.disconnect(websocket)
         
 

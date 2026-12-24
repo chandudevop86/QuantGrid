@@ -120,7 +120,7 @@ jobs:
           QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
         run: |
           PYTHONPATH=services/trading-service:services/tests:. \
-            python -m pytest -q --timeout=60 services/tests/options
+            python -m pytest -q -rs --timeout=60 services/tests/options
       - name: Mandatory NIFTY concurrent paper replay
         env:
           QUANTGRID_ENV: local
