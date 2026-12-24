@@ -7,7 +7,7 @@ from scripts.independent_review_contract import GATES
 from scripts.independent_review_gate import REPOSITORY, REQUIRED_JOBS, WORKFLOW_PATHS, review_gate
 
 
-from scripts.release_ci_evidence import REQUIRED_STEPS
+from scripts.release_ci_evidence import REQUIRED_STEPS, _verified_steps
 
 
 class ReviewGateTests(unittest.TestCase):
@@ -246,3 +246,34 @@ class ReviewGateTests(unittest.TestCase):
             step.clear()
             step.update(original)
         self.assertTrue(self.check())
+
+
+class VerifiedStepOrderingTests(unittest.TestCase):
+    def setUp(self):
+        self.required = {"first", "second"}
+        self.steps = [
+            {"name": "first", "number": 1, "status": "completed", "conclusion": "success"},
+            {"name": "second", "number": 2, "status": "completed", "conclusion": "success"},
+        ]
+
+    def test_strictly_increasing_step_numbers_are_accepted(self):
+        self.assertTrue(_verified_steps({"steps": self.steps}, self.required))
+
+    def test_reordered_unique_step_numbers_are_rejected(self):
+        reordered = [self.steps[0], dict(self.steps[1], number=3),
+                     dict(self.steps[1], name="second", number=2)]
+        self.assertFalse(_verified_steps({"steps": reordered}, self.required))
+
+    def test_duplicate_step_numbers_are_rejected(self):
+        duplicate = [self.steps[0], dict(self.steps[1], number=1)]
+        self.assertFalse(_verified_steps({"steps": duplicate}, self.required))
+
+    def test_missing_number_and_boolean_number_are_rejected(self):
+        missing = [self.steps[0], dict(self.steps[1], number=True)]
+        self.assertFalse(_verified_steps({"steps": missing}, self.required))
+
+    def test_optional_skipped_step_remains_allowed_in_sequence(self):
+        steps = [self.steps[0],
+                 {"name": "optional", "number": 2, "status": "completed", "conclusion": "skipped"},
+                 dict(self.steps[1], number=3)]
+        self.assertTrue(_verified_steps({"steps": steps}, self.required))
