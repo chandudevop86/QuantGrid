@@ -22,7 +22,7 @@ def test_valid_login_returns_token_and_dashboard_loads(app_client):
     assert dashboard.json()["status"] == "ready"
 
 
-def test_live_analysis_job_completes_without_external_worker(app_client, monkeypatch):
+def test_live_analysis_job_is_queued_for_worker(app_client, monkeypatch):
     from Backend.application import worker
 
     monkeypatch.setattr(worker, "run_live_analysis", lambda payload: {"symbol": payload.symbol, "signals": []})
@@ -45,9 +45,20 @@ def test_live_analysis_job_completes_without_external_worker(app_client, monkeyp
     )
 
     assert response.status_code == 200, response.text
-    payload = response.json()
-    assert payload["status"] == "completed"
-    assert payload["result"]["symbol"] == "NIFTY"
+    queued = response.json()
+    assert queued["status"] == "queued"
+    assert queued["job_id"]
+
+    # The API must not run analysis inline; the independent worker owns execution.
+    completed = worker.process_job(queued["job_id"])
+    assert completed["status"] == "completed"
+    assert completed["result"]["symbol"] == "NIFTY"
+
+    listed = app_client.get("/dashboard/live-analysis/jobs", headers=headers)
+    assert listed.status_code == 200
+    stored = next(job for job in listed.json()["jobs"] if job["job_id"] == queued["job_id"])
+    assert stored["status"] == "completed"
+    assert stored["result"]["symbol"] == "NIFTY"
 
 
 def test_websocket_requires_authentication_in_production(app_client, monkeypatch):
