@@ -61,3 +61,13 @@ def test_audit_schema_columns_have_central_migration_ownership():
     )
     assert isinstance(POSTGRES_MIGRATION_LOCK_ID, int)
     assert -(2**63) <= POSTGRES_MIGRATION_LOCK_ID < 2**63
+
+
+
+def test_password_audit_action_labels_are_neutral_and_preserve_action_ids():
+    from Backend.domain.security.audit import ACTION_LABELS, TRACKED_ACTIONS
+
+    assert "password_changed" in TRACKED_ACTIONS
+    assert "password_reset" in TRACKED_ACTIONS
+    assert ACTION_LABELS["password_changed"] == "Credentials updated"
+    assert ACTION_LABELS["password_reset"] == "Credentials updated"
