@@ -39,6 +39,22 @@ def test_naive_timestamp_is_rejected():
         book(ts=datetime(2026, 12, 27, 10, 0))
 
 
+def test_bid_levels_must_be_descending():
+    with pytest.raises(ValueError, match="bids_not_descending"):
+        normalize_depth(timestamp=NOW,
+                        bids=[{"price": 99, "quantity": 10}, {"price": 100, "quantity": 8}],
+                        asks=[{"price": 101, "quantity": 10}, {"price": 102, "quantity": 8}],
+                        now=NOW)
+
+
+def test_ask_levels_must_be_ascending():
+    with pytest.raises(ValueError, match="asks_not_ascending"):
+        normalize_depth(timestamp=NOW,
+                        bids=[{"price": 100, "quantity": 10}, {"price": 99, "quantity": 8}],
+                        asks=[{"price": 102, "quantity": 10}, {"price": 101, "quantity": 8}],
+                        now=NOW)
+
+
 def test_crossed_book_is_rejected():
     with pytest.raises(ValueError, match="crossed_or_locked_book"):
         normalize_depth(timestamp=NOW, bids=[{"price": 101, "quantity": 10}],
