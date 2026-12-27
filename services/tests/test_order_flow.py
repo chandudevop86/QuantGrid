@@ -1,0 +1,65 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from Backend.application.order_flow import (
+    classify_order_flow,
+    compare_depth_snapshots,
+    liquidity_walls,
+    normalize_depth,
+    order_book_imbalance,
+)
+
+NOW = datetime(2026, 12, 27, 10, 0, tzinfo=timezone.utc)
+
+
+def book(ts=NOW, bid_qty=(100, 80, 60), ask_qty=(40, 30, 20)):
+    bids = [{"price": 100 - i, "quantity": q} for i, q in enumerate(bid_qty)]
+    asks = [{"price": 101 + i, "quantity": q} for i, q in enumerate(ask_qty)]
+    return normalize_depth(timestamp=ts, bids=bids, asks=asks, now=NOW)
+
+
+def test_imbalance_uses_aggregated_depth():
+    snapshot = book()
+    assert order_book_imbalance(snapshot, levels=1) == pytest.approx((100 - 40) / 140)
+
+
+def test_stale_depth_is_rejected():
+    with pytest.raises(ValueError, match="depth_snapshot_stale"):
+        book(ts=NOW - timedelta(seconds=6))
+
+
+def test_future_depth_is_rejected():
+    with pytest.raises(ValueError, match="depth_timestamp_in_future"):
+        book(ts=NOW + timedelta(seconds=2))
+
+
+def test_naive_timestamp_is_rejected():
+    with pytest.raises(ValueError, match="timezone_required"):
+        book(ts=datetime(2026, 12, 27, 10, 0))
+
+
+def test_crossed_book_is_rejected():
+    with pytest.raises(ValueError, match="crossed_or_locked_book"):
+        normalize_depth(timestamp=NOW, bids=[{"price": 101, "quantity": 10}],
+                        asks=[{"price": 101, "quantity": 10}], now=NOW)
+
+
+def test_large_displayed_level_is_flagged_not_assumed_institutional():
+    snapshot = book(bid_qty=(300, 80, 60))
+    walls = liquidity_walls(snapshot, side="bid", multiple=3)
+    assert walls and walls[0]["price"] == 100
+
+
+def test_snapshot_comparison_reports_reduction_not_spoofing():
+    before = book()
+    after = book(bid_qty=(50, 80, 60))
+    result = compare_depth_snapshots(before, after)
+    assert result["bid"][0]["reduction_ratio"] == pytest.approx(0.5)
+    assert result["interpretation"] == "displayed_liquidity_reduction_only"
+
+
+def test_analytics_never_emits_trade_signal():
+    result = classify_order_flow(book())
+    assert result["trade_signal"] == "NO_TRADE"
+    assert result["execution_mode"] == "paper"
