@@ -56,7 +56,7 @@ def normalize_depth(*, timestamp: datetime, bids: Iterable[dict], asks: Iterable
         raise ValueError("incomplete_depth_snapshot")
     if any(a.price <= b.price for a, b in zip(bid_levels, bid_levels[1:])):
         raise ValueError("bids_not_descending")
-    if any(a.price <= b.price for a, b in zip(ask_levels, ask_levels[1:])):
+    if any(a.price >= b.price for a, b in zip(ask_levels, ask_levels[1:])):
         raise ValueError("asks_not_ascending")
     if bid_levels[0].price >= ask_levels[0].price:
         raise ValueError("crossed_or_locked_book")
