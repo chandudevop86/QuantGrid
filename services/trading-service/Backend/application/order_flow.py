@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from datetime import datetime, timezone
 from statistics import median
 from typing import Iterable
@@ -25,7 +26,7 @@ def _levels(values: Iterable[dict], side: str) -> tuple[DepthLevel, ...]:
     for row in values:
         price = float(row.get("price", 0))
         quantity = float(row.get("quantity", row.get("qty", 0)))
-        if price <= 0 or quantity < 0:
+        if not math.isfinite(price) or not math.isfinite(quantity) or price <= 0 or quantity < 0:
             raise ValueError(f"invalid_{side}_depth_level")
         parsed.append(DepthLevel(price, quantity))
     if not parsed:
@@ -39,6 +40,8 @@ def normalize_depth(*, timestamp: datetime, bids: Iterable[dict], asks: Iterable
     """Validate a depth snapshot; reject naive, future, stale and incomplete feeds."""
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
         raise ValueError("depth_timestamp_timezone_required")
+    if not math.isfinite(max_age_seconds) or max_age_seconds <= 0 or max_levels < 1:
+        raise ValueError("invalid_depth_validation_limits")
     clock = now or datetime.now(timezone.utc)
     if clock.tzinfo is None or clock.utcoffset() is None:
         raise ValueError("clock_timezone_required")
@@ -72,7 +75,7 @@ def order_book_imbalance(snapshot: OrderFlowSnapshot, *, levels: int = 5) -> flo
 def liquidity_walls(snapshot: OrderFlowSnapshot, *, side: str, multiple: float = 3.0,
                     levels: int = 10) -> list[dict]:
     """Flag unusually large displayed levels; a wall is not proof of intent."""
-    if side not in {"bid", "ask"} or multiple <= 1:
+    if side not in {"bid", "ask"} or not math.isfinite(multiple) or multiple <= 1 or levels < 1:
         raise ValueError("invalid_wall_parameters")
     book = snapshot.bids if side == "bid" else snapshot.asks
     sample = [x.quantity for x in book[:levels] if x.quantity > 0]
@@ -103,6 +106,8 @@ def compare_depth_snapshots(previous: OrderFlowSnapshot, current: OrderFlowSnaps
 
 
 def classify_order_flow(snapshot: OrderFlowSnapshot, *, imbalance_threshold: float = 0.20) -> dict:
+    if not math.isfinite(imbalance_threshold) or not 0 < imbalance_threshold < 1:
+        raise ValueError("invalid_imbalance_threshold")
     imbalance = order_book_imbalance(snapshot)
     bias = "bullish_depth_bias" if imbalance >= imbalance_threshold else (
         "bearish_depth_bias" if imbalance <= -imbalance_threshold else "balanced")
