@@ -70,7 +70,7 @@ def test_large_displayed_level_is_flagged_not_assumed_institutional():
 
 def test_snapshot_comparison_reports_reduction_not_spoofing():
     before = book()
-    after = book(bid_qty=(50, 80, 60))
+    after = replace(book(bid_qty=(50, 80, 60)), timestamp=NOW + timedelta(seconds=1))
     result = compare_depth_snapshots(before, after)
     assert result["bid"][0]["reduction_ratio"] == pytest.approx(0.5)
     assert result["interpretation"] == "displayed_liquidity_reduction_only"
