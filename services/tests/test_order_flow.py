@@ -79,3 +79,24 @@ def test_analytics_never_emits_trade_signal():
     result = classify_order_flow(book())
     assert result["trade_signal"] == "NO_TRADE"
     assert result["execution_mode"] == "paper"
+
+
+def test_depth_level_limit_is_enforced_before_processing_unbounded_input():
+    bids = [{"price": 100 - i, "quantity": 1} for i in range(3)]
+    asks = [{"price": 101 + i, "quantity": 1} for i in range(3)]
+    with pytest.raises(ValueError, match="depth_level_limit_exceeded"):
+        normalize_depth(timestamp=NOW, bids=bids, asks=asks, now=NOW, max_levels=2)
+
+
+@pytest.mark.parametrize("levels", [0, -1, 1.5, True])
+def test_imbalance_level_count_must_be_a_bounded_integer(levels):
+    with pytest.raises(ValueError, match="levels_must_be_integer"):
+        order_book_imbalance(book(), levels=levels)
+
+
+@pytest.mark.parametrize("max_levels", [0, -1, 1.5, True, 101])
+def test_max_depth_levels_must_be_a_bounded_integer(max_levels):
+    with pytest.raises(ValueError, match="invalid_depth_validation_limits"):
+        normalize_depth(timestamp=NOW, bids=[{"price": 100, "quantity": 1}],
+                        asks=[{"price": 101, "quantity": 1}], now=NOW,
+                        max_levels=max_levels)
