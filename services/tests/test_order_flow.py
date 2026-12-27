@@ -1,8 +1,11 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from Backend.application.order_flow import (
+    DepthLevel,
+    OrderFlowSnapshot,
     classify_order_flow,
     compare_depth_snapshots,
     liquidity_walls,
@@ -100,3 +103,31 @@ def test_max_depth_levels_must_be_a_bounded_integer(max_levels):
         normalize_depth(timestamp=NOW, bids=[{"price": 100, "quantity": 1}],
                         asks=[{"price": 101, "quantity": 1}], now=NOW,
                         max_levels=max_levels)
+
+
+@pytest.mark.parametrize("offset", [0, -1])
+def test_snapshot_comparison_rejects_equal_or_out_of_order_timestamps(offset):
+    previous = book()
+    current = replace(book(bid_qty=(50, 80, 60)), timestamp=NOW + timedelta(seconds=offset))
+    with pytest.raises(ValueError, match="current_snapshot_timestamp_must_be_later"):
+        compare_depth_snapshots(previous, current)
+
+
+def test_snapshot_comparison_rejects_naive_timestamps():
+    previous = book()
+    current = replace(book(), timestamp=datetime(2026, 12, 27, 10, 1))
+    with pytest.raises(ValueError, match="current_snapshot_timestamp_timezone_required"):
+        compare_depth_snapshots(previous, current)
+
+
+@pytest.mark.parametrize("bad_rows", [[None], ["not-a-depth-row"], [{"price": object(), "quantity": 1}]])
+def test_malformed_depth_rows_raise_controlled_value_error(bad_rows):
+    with pytest.raises(ValueError, match="invalid_bid_depth"):
+        normalize_depth(timestamp=NOW, bids=bad_rows,
+                        asks=[{"price": 101, "quantity": 1}], now=NOW)
+
+
+def test_non_iterable_depth_rows_raise_controlled_value_error():
+    with pytest.raises(ValueError, match="invalid_bid_depth_rows"):
+        normalize_depth(timestamp=NOW, bids=None,
+                        asks=[{"price": 101, "quantity": 1}], now=NOW)
