@@ -4,8 +4,6 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from Backend.application.order_flow import (
-    DepthLevel,
-    OrderFlowSnapshot,
     classify_order_flow,
     compare_depth_snapshots,
     liquidity_walls,
