@@ -1,11 +1,11 @@
 """Pure, read-only order-flow analytics. Never submits or authorizes orders."""
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 import math
 from datetime import datetime, timezone
 from statistics import median
-from typing import Iterable
 
 
 @dataclass(frozen=True)
@@ -22,12 +22,21 @@ class OrderFlowSnapshot:
 
 
 def _levels(values: Iterable[dict], side: str, max_levels: int) -> tuple[DepthLevel, ...]:
+    try:
+        iterator = iter(values)
+    except TypeError as exc:
+        raise ValueError(f"invalid_{side}_depth_rows") from exc
     parsed = []
-    for index, row in enumerate(values):
+    for index, row in enumerate(iterator):
         if index >= max_levels:
             raise ValueError("depth_level_limit_exceeded")
-        price = float(row.get("price", 0))
-        quantity = float(row.get("quantity", row.get("qty", 0)))
+        if not isinstance(row, Mapping):
+            raise ValueError(f"invalid_{side}_depth_level")
+        try:
+            price = float(row.get("price", 0))
+            quantity = float(row.get("quantity", row.get("qty", 0)))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"invalid_{side}_depth_level") from exc
         if not math.isfinite(price) or not math.isfinite(quantity) or price <= 0 or quantity < 0:
             raise ValueError(f"invalid_{side}_depth_level")
         parsed.append(DepthLevel(price, quantity))
@@ -42,8 +51,8 @@ def normalize_depth(*, timestamp: datetime, bids: Iterable[dict], asks: Iterable
     """Validate a depth snapshot; reject naive, future, stale and incomplete feeds."""
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
         raise ValueError("depth_timestamp_timezone_required")
-    if (not math.isfinite(max_age_seconds) or max_age_seconds <= 0
-            or type(max_levels) is not int or not 1 <= max_levels <= 100):
+    if (type(max_age_seconds) not in (int, float) or not math.isfinite(max_age_seconds)
+            or max_age_seconds <= 0 or type(max_levels) is not int or not 1 <= max_levels <= 100):
         raise ValueError("invalid_depth_validation_limits")
     clock = now or datetime.now(timezone.utc)
     if clock.tzinfo is None or clock.utcoffset() is None:
@@ -94,6 +103,12 @@ def liquidity_walls(snapshot: OrderFlowSnapshot, *, side: str, multiple: float =
 
 def compare_depth_snapshots(previous: OrderFlowSnapshot, current: OrderFlowSnapshot) -> dict:
     """Describe displayed quantity reductions at matching prices; not proof of cancellation."""
+    for label, snapshot in (("previous", previous), ("current", current)):
+        stamp = snapshot.timestamp
+        if stamp.tzinfo is None or stamp.utcoffset() is None:
+            raise ValueError(f"{label}_snapshot_timestamp_timezone_required")
+    if current.timestamp <= previous.timestamp:
+        raise ValueError("current_snapshot_timestamp_must_be_later")
     def index(levels):
         return {x.price: x.quantity for x in levels}
     result = {}
