@@ -21,9 +21,11 @@ class OrderFlowSnapshot:
     asks: tuple[DepthLevel, ...]
 
 
-def _levels(values: Iterable[dict], side: str) -> tuple[DepthLevel, ...]:
+def _levels(values: Iterable[dict], side: str, max_levels: int) -> tuple[DepthLevel, ...]:
     parsed = []
-    for row in values:
+    for index, row in enumerate(values):
+        if index >= max_levels:
+            raise ValueError("depth_level_limit_exceeded")
         price = float(row.get("price", 0))
         quantity = float(row.get("quantity", row.get("qty", 0)))
         if not math.isfinite(price) or not math.isfinite(quantity) or price <= 0 or quantity < 0:
@@ -40,7 +42,8 @@ def normalize_depth(*, timestamp: datetime, bids: Iterable[dict], asks: Iterable
     """Validate a depth snapshot; reject naive, future, stale and incomplete feeds."""
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
         raise ValueError("depth_timestamp_timezone_required")
-    if not math.isfinite(max_age_seconds) or max_age_seconds <= 0 or max_levels < 1:
+    if (not math.isfinite(max_age_seconds) or max_age_seconds <= 0
+            or type(max_levels) is not int or not 1 <= max_levels <= 100):
         raise ValueError("invalid_depth_validation_limits")
     clock = now or datetime.now(timezone.utc)
     if clock.tzinfo is None or clock.utcoffset() is None:
@@ -50,8 +53,8 @@ def normalize_depth(*, timestamp: datetime, bids: Iterable[dict], asks: Iterable
         raise ValueError("depth_timestamp_in_future")
     if age > max_age_seconds:
         raise ValueError("depth_snapshot_stale")
-    bid_levels = _levels(bids, "bid")[:max_levels]
-    ask_levels = _levels(asks, "ask")[:max_levels]
+    bid_levels = _levels(bids, "bid", max_levels)
+    ask_levels = _levels(asks, "ask", max_levels)
     if not bid_levels or not ask_levels:
         raise ValueError("incomplete_depth_snapshot")
     if any(a.price <= b.price for a, b in zip(bid_levels, bid_levels[1:])):
@@ -64,8 +67,8 @@ def normalize_depth(*, timestamp: datetime, bids: Iterable[dict], asks: Iterable
 
 
 def order_book_imbalance(snapshot: OrderFlowSnapshot, *, levels: int = 5) -> float:
-    if levels < 1:
-        raise ValueError("levels_must_be_positive")
+    if type(levels) is not int or not 1 <= levels <= 100:
+        raise ValueError("levels_must_be_integer_between_1_and_100")
     bid = sum(x.quantity for x in snapshot.bids[:levels])
     ask = sum(x.quantity for x in snapshot.asks[:levels])
     total = bid + ask
@@ -75,7 +78,8 @@ def order_book_imbalance(snapshot: OrderFlowSnapshot, *, levels: int = 5) -> flo
 def liquidity_walls(snapshot: OrderFlowSnapshot, *, side: str, multiple: float = 3.0,
                     levels: int = 10) -> list[dict]:
     """Flag unusually large displayed levels; a wall is not proof of intent."""
-    if side not in {"bid", "ask"} or not math.isfinite(multiple) or multiple <= 1 or levels < 1:
+    if (side not in {"bid", "ask"} or not math.isfinite(multiple) or multiple <= 1
+            or type(levels) is not int or not 1 <= levels <= 100):
         raise ValueError("invalid_wall_parameters")
     book = snapshot.bids if side == "bid" else snapshot.asks
     sample = [x.quantity for x in book[:levels] if x.quantity > 0]
