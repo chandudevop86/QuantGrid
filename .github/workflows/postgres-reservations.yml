@@ -13,6 +13,11 @@ permissions:
 
 jobs:
   postgres-reservations:
+    name: PostgreSQL regressions (Python ${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -33,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
       - name: Install test dependencies
         run: pip install -r requirements-dev.txt
       - name: Run real PostgreSQL concurrency and idempotency tests (no skips)
