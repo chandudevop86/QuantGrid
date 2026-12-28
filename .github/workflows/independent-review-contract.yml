@@ -17,6 +17,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -p 'test_independent_review_*.py'
-      - name: Run PostgreSQL matrix release evidence regressions
-        run: python tests/test_postgres_matrix_evidence.py
 

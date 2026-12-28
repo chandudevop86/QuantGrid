@@ -1,4 +1,4 @@
-"""Explicit, directly invoked regressions for PostgreSQL matrix evidence."""
+"""Exact-attempt evidence tests for the PostgreSQL Python matrix."""
 import unittest
 
 from scripts.release_ci_evidence import verified_jobs
@@ -9,8 +9,8 @@ ATTEMPT = 1
 STEP = "Run real PostgreSQL concurrency and idempotency tests (no skips)"
 
 
-def make_job(job_id, version, *, attempt=ATTEMPT, head=HEAD,
-             conclusion="success", step_conclusion="success"):
+def job(job_id, version, *, attempt=ATTEMPT, head=HEAD, conclusion="success",
+        step_conclusion="success"):
     return {
         "id": job_id,
         "name": f"PostgreSQL regressions (Python {version})",
@@ -31,14 +31,15 @@ class PostgreSQLMatrixEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.run = {"id": RUN_ID, "run_attempt": ATTEMPT,
                     "name": "Isolated PostgreSQL Reservation Tests"}
-        self.jobs = [make_job(161545635668, "3.12"), make_job(161545635283, "3.14")]
+        self.jobs = [job(161545635668, "3.12"), job(161545635283, "3.14")]
         self.payload = {"total_count": 2, "jobs": self.jobs}
 
     def test_both_exact_runtime_jobs_and_steps_are_required(self):
         self.assertTrue(verified_jobs(self.payload, self.run, HEAD))
 
     def test_missing_python_314_job_is_rejected(self):
-        self.assertFalse(verified_jobs({"total_count": 1, "jobs": self.jobs[:1]}, self.run, HEAD))
+        self.payload = {"total_count": 1, "jobs": self.jobs[:1]}
+        self.assertFalse(verified_jobs(self.payload, self.run, HEAD))
 
     def test_skipped_mandatory_postgres_step_is_rejected(self):
         self.jobs[1]["steps"][1]["conclusion"] = "skipped"

@@ -69,7 +69,6 @@ REQUIRED_STEPS = {
     },
     "Independent review contract tests": {"contract": {
         "Run python -m unittest discover -s tests -p 'test_independent_review_*.py'",
-        "Run PostgreSQL matrix release evidence regressions",
     }},
 }
 REQUIRED_JOBS = {workflow: set(jobs) for workflow, jobs in REQUIRED_STEPS.items()}
