@@ -47,3 +47,64 @@ class ReviewContractTests(unittest.TestCase):
     def test_dedicated_contract_gate_explicitly_required(self):
         self.gates.pop("Independent review contract tests", None)
         self.assertFalse(self.valid())
+
+
+class PostgreSQLMatrixEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.release_ci_evidence import verified_jobs
+        self.verified_jobs = verified_jobs
+        self.head = "4dc928c8577777b323fd48ba561023f79bbbaf49"
+        self.run_id = 52239543744
+        self.attempt = 1
+        self.step = "Run real PostgreSQL concurrency and idempotency tests (no skips)"
+        def make_job(job_id, version, *, attempt=1, head=None, conclusion="success",
+                     step_conclusion="success"):
+            return {
+                "id": job_id,
+                "name": f"PostgreSQL regressions (Python {version})",
+                "run_id": self.run_id,
+                "run_attempt": attempt,
+                "head_sha": head or self.head,
+                "workflow_name": "Isolated PostgreSQL Reservation Tests",
+                "status": "completed",
+                "conclusion": conclusion,
+                "steps": [
+                    {"name": "Set up job", "number": 1, "status": "completed", "conclusion": "success"},
+                    {"name": self.step, "number": 6, "status": "completed", "conclusion": step_conclusion},
+                ],
+            }
+        self.jobs = [make_job(161545635668, "3.12"), make_job(161545635283, "3.14")]
+        self.payload = {"total_count": 2, "jobs": self.jobs}
+        self.run_record = {
+            "id": self.run_id,
+            "run_attempt": self.attempt,
+            "name": "Isolated PostgreSQL Reservation Tests",
+        }
+
+    def test_postgres_matrix_requires_both_exact_runtime_jobs(self):
+        self.assertTrue(self.verified_jobs(self.payload, self.run_record, self.head))
+
+    def test_postgres_matrix_rejects_missing_python_314(self):
+        self.assertFalse(
+            self.verified_jobs({"total_count": 1, "jobs": self.jobs[:1]},
+                               self.run_record, self.head)
+        )
+
+    def test_postgres_matrix_rejects_skipped_mandatory_step(self):
+        self.jobs[1]["steps"][1]["conclusion"] = "skipped"
+        self.assertFalse(self.verified_jobs(self.payload, self.run_record, self.head))
+
+    def test_postgres_matrix_rejects_failed_job(self):
+        self.jobs[1]["conclusion"] = "failure"
+        self.assertFalse(self.verified_jobs(self.payload, self.run_record, self.head))
+
+    def test_postgres_matrix_rejects_wrong_attempt_or_head(self):
+        self.jobs[1]["run_attempt"] = 2
+        self.assertFalse(self.verified_jobs(self.payload, self.run_record, self.head))
+        self.jobs[1]["run_attempt"] = 1
+        self.jobs[1]["head_sha"] = "f" * 40
+        self.assertFalse(self.verified_jobs(self.payload, self.run_record, self.head))
+
+    def test_postgres_matrix_rejects_duplicate_job_ids(self):
+        self.jobs[1]["id"] = self.jobs[0]["id"]
+        self.assertFalse(self.verified_jobs(self.payload, self.run_record, self.head))
