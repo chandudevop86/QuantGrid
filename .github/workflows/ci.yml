@@ -275,7 +275,6 @@ jobs:
         working-directory: apps/frontend
       - name: Candidate dependency audit
         id: candidate_audit
-        continue-on-error: true
         run: npm audit --audit-level=high
         working-directory: apps/frontend
       - name: Candidate frontend unit tests
