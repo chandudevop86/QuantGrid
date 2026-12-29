@@ -251,3 +251,52 @@ jobs:
       - name: Terraform validate
         working-directory: infra/terraform/aws
         run: terraform validate
+
+  frontend-lockfile-remediation-probe:
+    name: Frontend dependency remediation probe (temporary)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/frontend/package-lock.json
+      - name: Generate candidate lockfile without force upgrades
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          npm audit fix --package-lock-only --ignore-scripts
+        working-directory: apps/frontend
+      - name: Install candidate dependency graph
+        run: npm ci
+        working-directory: apps/frontend
+      - name: Candidate dependency audit
+        id: candidate_audit
+        continue-on-error: true
+        run: npm audit --audit-level=high
+        working-directory: apps/frontend
+      - name: Candidate frontend unit tests
+        run: npm test
+        working-directory: apps/frontend
+      - name: Candidate accessibility tests
+        run: npm run test:a11y
+        working-directory: apps/frontend
+      - name: Candidate production build
+        run: npm run build
+        working-directory: apps/frontend
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+        working-directory: apps/frontend
+      - name: Candidate Playwright smoke tests
+        run: npm run test:e2e
+        working-directory: apps/frontend
+      - name: Upload candidate lockfile for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-lockfile-candidate
+          path: apps/frontend/package-lock.json
+          if-no-files-found: warn
