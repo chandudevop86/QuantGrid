@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import copy
 import json
 import os
 import sqlite3
-from collections import Counter, defaultdict
+import threading
+import time
+from collections import Counter, defaultdict, OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,6 +16,30 @@ from typing import Any
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 DB_FILE: Path | str = Path(os.getenv("RECOMMENDATION_DB_FILE", DATA_DIR / "recommendations.sqlite3"))
 _MEMORY_CONNECTION: sqlite3.Connection | None = None
+
+_METRICS_CACHE_TTL_SECONDS = 60.0
+_METRICS_CACHE_MAX_ENTRIES = 128
+_METRICS_CACHE_LOCK = threading.RLock()
+_METRICS_CACHE_LOCK_STRIPES = tuple(threading.Lock() for _ in range(16))
+_METRICS_CACHE_GENERATION = 0
+_METRICS_CACHE: OrderedDict[
+    tuple[str, int], tuple[float, dict[str, Any]]
+] = OrderedDict()
+
+
+def _invalidate_recommendation_metrics_cache() -> None:
+    global _METRICS_CACHE_GENERATION
+    with _METRICS_CACHE_LOCK:
+        _METRICS_CACHE_GENERATION += 1
+        _METRICS_CACHE.clear()
+
+
+def _recommendation_metrics_cache_key(limit: int) -> tuple[str, int]:
+    if str(DB_FILE) == ":memory:":
+        database_path = ":memory:"
+    else:
+        database_path = str(Path(DB_FILE).expanduser().resolve())
+    return database_path, limit
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +151,7 @@ def record_recommendation_outcome(
 ) -> dict[str, Any]:
     init_recommendation_store()
     with _connect() as connection:
-        connection.execute(
+        cursor = connection.execute(
             """
             UPDATE recommendations
             SET outcome = ?, pnl = ?, actual_direction = ?, updated_at = ?
@@ -132,8 +159,11 @@ def record_recommendation_outcome(
             """,
             (outcome, float(pnl), actual_direction, utc_now(), decision_id),
         )
+        updated_rows = cursor.rowcount
         row = connection.execute("SELECT * FROM recommendations WHERE decision_id = ?", (decision_id,)).fetchone()
     result = dict(row) if row else {}
+    if updated_rows > 0:
+        _invalidate_recommendation_metrics_cache()
     if result:
         result["trade_review"] = review_recommendation_outcome(result)
     return result
@@ -159,21 +189,72 @@ def review_recommendation_outcome(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _list_recommendations_or_raise(limit: int = 500) -> list[dict[str, Any]]:
+    """Read recommendations and propagate database errors to the caller."""
+    init_recommendation_store()
+    with _connect() as connection:
+        rows = connection.execute(
+            "SELECT * FROM recommendations ORDER BY created_at DESC, id DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def list_recommendations(limit: int = 500) -> list[dict[str, Any]]:
     try:
-        init_recommendation_store()
-        with _connect() as connection:
-            rows = connection.execute(
-                "SELECT * FROM recommendations ORDER BY created_at DESC, id DESC LIMIT ?",
-                (int(limit),),
-            ).fetchall()
-        return [dict(row) for row in rows]
+        return _list_recommendations_or_raise(limit)
     except sqlite3.Error:
         return []
 
 
 def recommendation_metrics(limit: int = 500) -> dict[str, Any]:
-    rows = list_recommendations(limit)
+    """Return a thread-safe, process-local cached analytics snapshot.
+
+    New recommendation inserts become visible when the 60-second TTL expires.
+    Outcome updates invalidate this process's cache immediately.
+    Failed database reads are propagated and are never cached.
+    """
+    normalized_limit = max(0, int(limit))
+    cache_key = _recommendation_metrics_cache_key(normalized_limit)
+    stripe = _METRICS_CACHE_LOCK_STRIPES[hash(cache_key) % len(_METRICS_CACHE_LOCK_STRIPES)]
+
+    # Serialize refreshes for this key (or a colliding stripe), but do not
+    # hold the shared cache lock while querying SQLite or parsing payloads.
+    with stripe:
+        now = time.monotonic()
+        with _METRICS_CACHE_LOCK:
+            cached = _METRICS_CACHE.get(cache_key)
+            if cached is not None:
+                created_at, metrics = cached
+                if now - created_at < _METRICS_CACHE_TTL_SECONDS:
+                    _METRICS_CACHE.move_to_end(cache_key)
+                    return copy.deepcopy(metrics)
+                _METRICS_CACHE.pop(cache_key, None)
+
+            generation = _METRICS_CACHE_GENERATION
+
+        # Any database error propagates. No failed result enters the cache.
+        metrics = _calculate_recommendation_metrics(normalized_limit)
+        snapshot = copy.deepcopy(metrics)
+
+        with _METRICS_CACHE_LOCK:
+            # Do not repopulate the cache if a write invalidated it while
+            # this calculation was running.
+            if generation == _METRICS_CACHE_GENERATION:
+                _METRICS_CACHE[cache_key] = (
+                    time.monotonic(),
+                    snapshot,
+                )
+                _METRICS_CACHE.move_to_end(cache_key)
+
+                while len(_METRICS_CACHE) > _METRICS_CACHE_MAX_ENTRIES:
+                    _METRICS_CACHE.popitem(last=False)
+
+        return copy.deepcopy(metrics)
+
+
+def _calculate_recommendation_metrics(limit: int = 500) -> dict[str, Any]:
+    rows = _list_recommendations_or_raise(limit)
     closed = [row for row in rows if row.get("outcome")]
     trade_rows = [row for row in closed if row.get("recommendation") in {"Buy CE", "Buy PE"}]
     wins = [row for row in trade_rows if str(row.get("outcome")).upper() in {"WIN", "TARGET", "PROFIT"} or float(row.get("pnl") or 0) > 0]
