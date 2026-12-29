@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from Backend.application.provider_consensus_engine import ProviderConsensusEngine
 
@@ -23,7 +23,7 @@ class FakeProvider:
             "bid": 23849,
             "ask": 23851,
             "volume": 100000,
-            "timestamp": datetime.now(),
+            "timestamp": datetime.now(timezone.utc),
         }
 
 
