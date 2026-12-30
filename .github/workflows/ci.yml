@@ -130,6 +130,18 @@ jobs:
   production-python-compatibility:
     name: Production Python 3.14 compatibility
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: quantgrid_test
+          POSTGRES_PASSWORD: ci-only-table-identifier-test
+          POSTGRES_DB: quantgrid_table_identifier_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U quantgrid_test -d quantgrid_table_identifier_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -140,6 +152,13 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
           python -m pip check
+      - name: Mandatory PostgreSQL table identifier regressions (Python 3.14)
+        env:
+          QUANTGRID_TEST_POSTGRES_URL: postgresql+psycopg://quantgrid_test:ci-only-table-identifier-test@127.0.0.1:5432/quantgrid_table_identifier_test
+          PYTHONPATH: services/trading-service:.
+          QUANTGRID_ENV: local
+          QUANTGRID_AUTH_SECRET: ci-only-table-identifier-test-secret-not-for-production
+        run: python -m pytest -q -rs -o addopts='' services/tests/test_database_table_identifier_postgres.py --strict-markers
       - name: Mandatory Dhan quote segment isolation nodes
         env:
           QUANTGRID_ENV: local

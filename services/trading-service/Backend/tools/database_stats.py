@@ -112,7 +112,7 @@ def main() -> None:
 
             for (table,) in tables:
                 try:
-                    count = count_table_rows(db, table)
+                    count = count_table_rows(db, table, schema="public")
                 except Exception:
                     count = "?"
 
