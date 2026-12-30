@@ -62,7 +62,9 @@ def main():
             for table in tables:
 
                 try:
-                    rows = count_table_rows(db, table)
+                    rows = count_table_rows(
+                        db, table, schema=inspector.default_schema_name
+                    )
                 except Exception:
                     rows = "N/A"
 

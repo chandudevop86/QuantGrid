@@ -29,6 +29,7 @@ REQUIRED_STEPS = {
             "Backtest positive-trade parity",
         },
         "Production Python 3.14 compatibility": {
+            "Mandatory PostgreSQL table identifier regressions (Python 3.14)",
             "Mandatory Dhan quote segment isolation nodes", "Production runtime regression tests",
         },
         "Frontend build": {"Frontend unit tests", "Frontend accessibility tests",
