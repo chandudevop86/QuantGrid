@@ -6,7 +6,6 @@ QuantGrid Database Statistics Tracker
 
 from __future__ import annotations
 
-import re
 import sys
 from typing import Any, Sequence
 from sqlalchemy import text
@@ -16,6 +15,7 @@ from sqlalchemy.sql.elements import TextClause
 
 from Backend.core.database import SessionLocal
 from Backend.core.config import validate_security_config
+from Backend.tools.sql_identifier import count_table_rows
 
 
 class Color:
@@ -111,13 +111,8 @@ def main() -> None:
             )
 
             for (table,) in tables:
-                # Structural schema verification to stop injection possibilities
-                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table):
-                    raise ValueError(f"Invalid table name detected: {table}")
-
                 try:
-                    # Fixed: Moved inline comment to exact execution line to satisfy Bandit parser rules
-                    count = fetch_value(db, f'SELECT COUNT(*) FROM "{table}"')  # nosec B608
+                    count = count_table_rows(db, table)
                 except Exception:
                     count = "?"
 
