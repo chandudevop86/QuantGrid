@@ -19,6 +19,16 @@ type Task = {
   agent_id?: string | null;
   updated_at?: string;
 };
+type TaskEvent = {
+  event_id: number;
+  actor: string;
+  event_type: string;
+  from_status?: string | null;
+  to_status?: string | null;
+  summary: string;
+  evidence: string[];
+  created_at: string;
+};
 
 const agents: Agent[] = [
   { id: "executive", title: "AI CEO", department: "Executive coordination", status: "Existing", responsibility: "Prioritise work, coordinate specialists and consolidate evidence.", boundary: "Cannot approve its own work, merge code or deploy." },
@@ -53,6 +63,10 @@ export default function AiOrganization() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [selectedTask, setSelectedTask] = useState<string | null>(null);
+  const [taskEvents, setTaskEvents] = useState<TaskEvent[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [eventsError, setEventsError] = useState<string | null>(null);
 
   const loadLedger = useCallback(async (quiet = false) => {
     if (quiet) setRefreshing(true);
@@ -78,6 +92,28 @@ export default function AiOrganization() {
   }, []);
 
   useEffect(() => { void loadLedger(); }, [loadLedger]);
+
+  const toggleTaskEvents = async (taskId: string) => {
+    if (selectedTask === taskId) {
+      setSelectedTask(null);
+      setTaskEvents([]);
+      setEventsError(null);
+      return;
+    }
+    setSelectedTask(taskId);
+    setTaskEvents([]);
+    setEventsError(null);
+    setEventsLoading(true);
+    try {
+      const data = await api.aiOrganizationTaskEvents(taskId);
+      setTaskEvents(Array.isArray(data?.events) ? data.events : []);
+    } catch (err: any) {
+      const code = err?.response?.status;
+      setEventsError(code === 404 ? "Task record was not found." : code === 403 ? "You do not have permission to view task history." : "Could not load task history. Try again.");
+    } finally {
+      setEventsLoading(false);
+    }
+  };
 
   return (
     <section className="dashboard-page qg-org-page">
@@ -141,16 +177,29 @@ export default function AiOrganization() {
             <p>{summary.note ?? "Task records do not establish agent execution health."}</p>
             <div className="table-wrap">
               <table className="table">
-                <thead><tr><th>Task</th><th>Status</th><th>Owner</th><th>Updated</th></tr></thead>
+                <thead><tr><th>Task</th><th>Status</th><th>Owner</th><th>Updated</th><th>History</th></tr></thead>
                 <tbody>
                   {tasks.map((task) => <tr key={task.task_id}>
                     <td>{task.title || task.task_id}</td><td><Status status={task.status} /></td>
                     <td>{task.owner || task.agent_id || "—"}</td><td>{formatDate(task.updated_at)}</td>
+                    <td><button type="button" className="qg-org-pr-link" aria-expanded={selectedTask === task.task_id} onClick={() => void toggleTaskEvents(task.task_id)}>{selectedTask === task.task_id ? "Hide history" : "View history"}</button></td>
                   </tr>)}
-                  {tasks.length === 0 && <tr><td colSpan={4}>No tasks recorded in the ledger yet.</td></tr>}
+                  {tasks.length === 0 && <tr><td colSpan={5}>No tasks recorded in the ledger yet.</td></tr>}
                 </tbody>
               </table>
             </div>
+            {selectedTask && <section className="qg-org-task-history" aria-label={`Task history for ${selectedTask}`}>
+              <h3>Task history · {selectedTask}</h3>
+              {eventsLoading && <p role="status">Loading task history…</p>}
+              {eventsError && <p role="alert" className="error-text">{eventsError}</p>}
+              {!eventsLoading && !eventsError && taskEvents.length === 0 && <p>No events recorded for this task.</p>}
+              {!eventsLoading && !eventsError && taskEvents.map((event) => <article key={event.event_id}>
+                <div><strong>{event.event_type.replace(/_/g, " ")}</strong><span>{formatDate(event.created_at)}</span></div>
+                <p>{event.summary}</p>
+                <small>Actor: {event.actor}{event.from_status || event.to_status ? ` · ${event.from_status || "—"} → ${event.to_status || "—"}` : ""}</small>
+                {event.evidence?.length > 0 && <ul>{event.evidence.map((item, index) => <li key={index}>{item}</li>)}</ul>}
+              </article>)}
+            </section>}
           </>
         )}
         {!loading && !error && !summary && <p>Ledger status has not been returned.</p>}
