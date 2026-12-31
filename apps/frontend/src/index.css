@@ -4527,3 +4527,51 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .option-buyer-panel .option-buyer-screening { font-weight: 700; }
 .option-buyer-panel .option-buyer-execution { border-left: 3px solid #f59e0b; padding: 10px 12px; background: rgba(245,158,11,.08); border-radius: 4px; }
 .option-buyer-panel button:disabled { cursor: not-allowed; opacity: .65; }
+
+
+/* QuantGrid AI Organization V1: read-only implementation inventory. */
+.qg-org-page { max-width: 1480px; margin: 0 auto; }
+.qg-org-pr-link { display:inline-flex; align-items:center; justify-content:center; min-height:38px; padding:0 13px; border:1px solid var(--line); border-radius:8px; color:var(--text-primary,#dce7f3); text-decoration:none; font-size:12px; font-weight:700; white-space:nowrap; }
+.qg-org-pr-link:hover { border-color:#2dd4bf; color:#99f6e4; }
+.qg-org-safety { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px; margin:0 0 14px; }
+.qg-org-safety > div,.qg-org-metrics > article,.qg-org-card,.qg-org-ledger { min-width:0; border:1px solid var(--line); border-radius:10px; background:rgba(12,22,34,.72); }
+.qg-org-safety > div { display:grid; gap:5px; padding:12px 14px; }
+.qg-org-safety strong { color:#9ce8d9; font-size:12px; }
+.qg-org-safety span,.qg-org-card p,.qg-org-boundary span,.qg-org-ledger > p,.qg-org-footer span { color:#91a2b6; font-size:11px; line-height:1.55; }
+.qg-org-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; margin-bottom:22px; }
+.qg-org-metrics > article { display:grid; gap:4px; padding:13px 14px; }
+.qg-org-metrics span,.qg-org-ledger-grid span { color:#7f91a7; font-size:10px; font-weight:700; letter-spacing:.045em; text-transform:uppercase; }
+.qg-org-metrics strong { color:#e5eef8; font-size:25px; font-variant-numeric:tabular-nums; }
+.qg-org-metrics small { color:#71849a; font-size:10px; }
+.qg-org-section { margin:0 0 20px; }
+.qg-org-section-heading { display:flex; align-items:end; justify-content:space-between; gap:12px; margin-bottom:11px; }
+.qg-org-section-heading h2 { margin:3px 0 0; color:#e8f1f9; font-size:17px; }
+.qg-org-section-heading > span { color:#74869b; font-size:10px; }
+.qg-org-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.qg-org-card { padding:13px 14px; }
+.qg-org-card-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.qg-org-department { overflow:hidden; color:#7d91a7; font-size:10px; text-overflow:ellipsis; white-space:nowrap; }
+.qg-org-status { display:inline-flex; flex:none; align-items:center; padding:3px 7px; border:1px solid #34465a; border-radius:999px; color:#aab9ca; font-size:9px; font-weight:750; }
+.qg-org-status-existing { border-color:rgba(45,212,191,.28); color:#7ee7d4; background:rgba(45,212,191,.07); }
+.qg-org-status-partial { border-color:rgba(251,191,36,.28); color:#f4cf75; background:rgba(251,191,36,.07); }
+.qg-org-status-proposed { border-color:#35465b; color:#9aabc0; background:rgba(148,163,184,.05); }
+.qg-org-card h3 { margin:9px 0 5px; color:#edf5fc; font-size:15px; }
+.qg-org-card p { min-height:34px; margin:0 0 11px; }
+.qg-org-boundary { display:grid; gap:4px; padding-top:9px; border-top:1px solid rgba(64,82,103,.42); }
+.qg-org-boundary strong { color:#d6e0eb; font-size:10px; }
+.qg-org-boundary span { font-size:10px; }
+.qg-org-ledger { padding:14px; }
+.qg-org-ledger > p { max-width:900px; margin:0 0 12px; }
+.qg-org-ledger-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:12px 0; }
+.qg-org-ledger-grid > div { display:grid; gap:6px; padding:10px; border:1px solid rgba(64,82,103,.45); border-radius:7px; }
+.qg-org-ledger-grid strong { color:#d8e3ef; font-size:11px; }
+.qg-org-ledger > a { color:#8ee8d8; font-size:11px; font-weight:700; text-decoration:none; }
+.qg-org-footer { display:grid; gap:5px; padding:12px 14px; border-left:2px solid #68839b; background:rgba(30,48,67,.28); }
+.qg-org-footer strong { color:#cbd8e6; font-size:11px; }
+@media (max-width:760px) {
+  .qg-org-safety { grid-template-columns:1fr; }
+  .qg-org-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .qg-org-grid { grid-template-columns:1fr; }
+  .qg-org-ledger-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .qg-org-page .dashboard-heading { align-items:flex-start; flex-direction:column; }
+}
