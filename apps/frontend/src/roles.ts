@@ -30,6 +30,7 @@ const developerModeRoutes: Record<string, Role[]> = {
   "/jobs": ["admin", "developer"],
   "/operations": ["admin", "ops"],
   "/management": ["admin", "developer"],
+  "/ai-organization": ["admin", "developer", "ops"],
   "/institutional": ["admin", "developer"],
   "/investing": ["admin", "developer"],
   "/security": ["admin", "developer"],
