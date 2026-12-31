@@ -86,6 +86,11 @@ export const api = {
   adminSubscriptions: () => API.get("/subscriptions/admin/users").then((res) => res.data),
   assignSubscription: (userId: number, payload: { plan_code: string; status: string; period_days: number; cancel_at_period_end?: boolean }) =>
     API.put(`/subscriptions/admin/users/${userId}`, payload).then((res) => res.data),
+  aiOrganizationStatus: () => API.get("/ai-organization/status").then((res) => res.data),
+  aiOrganizationTasks: (limit = 50, offset = 0) =>
+    API.get("/ai-organization/tasks", { params: { limit, offset } }).then((res) => res.data),
+  aiOrganizationTaskEvents: (taskId: string) =>
+    API.get(`/ai-organization/tasks/${encodeURIComponent(taskId)}/events`).then((res) => res.data),
   health: () =>
     API.get("/api/health")
       .then((res) => res.data)
