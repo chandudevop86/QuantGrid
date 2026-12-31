@@ -34,6 +34,7 @@ const adminItems: NavItem[] = [
   { to: "/admin/users", label: "Users", icon: "grid", entitlement: "admin.users" },
   { to: "/operations", label: "System status", icon: "pulse", entitlement: "admin.system" },
   { to: "/management", label: "Management hub", icon: "settings", entitlement: "admin.system" },
+  { to: "/ai-organization", label: "AI Organization", icon: "spark", entitlement: "admin.system" },
   { to: "/dhan-login", label: "Broker setup", icon: "trade", entitlement: "admin.broker" },
 ];
 

@@ -1,0 +1,88 @@
+version: 1
+organization: QuantGrid AI Organization
+owner_authority: final
+default_environment: isolated
+trading_mode: paper_only
+roles:
+  - id: executive
+    title: AI Executive Coordinator
+    implementation_status: existing_primitives
+    components:
+      - services/trading-service/Backend/application/agents/master_orchestrator.py
+      - automation/agent_plan.py
+      - automation/agent_runner.py
+    allowed: [task_planning, specialist_coordination, evidence_summary, draft_pr_preparation]
+    prohibited: [self_approval, merge, production_deploy, live_order, credential_mutation]
+  - id: engineering
+    title: AI CTO / Engineering
+    implementation_status: existing_specialists
+    components:
+      - services/ai-agent-service/agents/architecture_agent.py
+      - services/ai-agent-service/agents/api_agent.py
+      - services/ai-agent-service/agents/database_agent.py
+      - services/ai-agent-service/agents/devops_agent.py
+      - services/ai-agent-service/agents/performance_agent.py
+    allowed: [repository_analysis, proposed_patch, engineering_report]
+    prohibited: [production_mutation, merge_without_owner_approval]
+  - id: security
+    title: AI CISO / Security
+    implementation_status: existing_specialist_and_ci
+    components:
+      - services/ai-agent-service/agents/security_agent.py
+      - .github/workflows/security.yml
+      - .github/workflows/ethical-hacker-agent.yml
+    allowed: [security_scan, dependency_scan, findings_report]
+    prohibited: [secret_disclosure, security_gate_bypass, self_approval]
+  - id: assurance
+    title: AI QA / Independent Assurance
+    implementation_status: existing_specialist_and_ci
+    components:
+      - services/ai-agent-service/agents/testing_agent.py
+      - scripts/independent_review_contract.py
+      - scripts/independent_review_gate.py
+      - scripts/independent_review_provenance.py
+    allowed: [test_execution, evidence_validation, independent_review_reporting]
+    prohibited: [approve_own_changes, fabricate_ci_or_review_evidence]
+  - id: quant
+    title: AI Quant / Market Research
+    implementation_status: existing_read_only_primitives
+    components:
+      - services/trading-service/Backend/application/agents/quantgrid_specialists.py
+      - services/trading-service/Backend/application/agents/market_analyst_v2.py
+      - services/trading-service/Backend/application/agents/financial_risk_v2.py
+    allowed: [market_research, paper_replay_analysis, risk_preflight]
+    prohibited: [live_order, live_trading_activation, stale_quote_recommendation]
+  - id: finance
+    title: AI CFO / Finance
+    implementation_status: partial_risk_only
+    components:
+      - services/trading-service/Backend/application/agents/quantgrid_specialists.py
+    allowed: [paper_exposure_review, cost_analysis_proposal]
+    prohibited: [payment, fund_transfer, unsupported_accounting_claim]
+  - id: legal_compliance
+    title: AI Legal / Compliance Research
+    implementation_status: proposed_not_verified
+    allowed: [research_checklist, source_cited_issue_escalation]
+    prohibited: [legal_signoff, regulatory_approval_claim, policy_mutation]
+  - id: growth
+    title: AI CMO / Marketing
+    implementation_status: proposed_not_verified
+    allowed: [draft_positioning, internal_growth_analysis]
+    prohibited: [external_campaign_send, spend_without_approval]
+  - id: people
+    title: AI HR / People Operations
+    implementation_status: proposed_not_verified
+    allowed: [process_documentation]
+    prohibited: [personnel_decisions, sensitive_employee_data_processing]
+  - id: procurement
+    title: AI Procurement / Supplier Management
+    implementation_status: proposed_not_verified
+    allowed: [supplier_comparison_research]
+    prohibited: [purchase_order, payment, binding_supplier_commitment]
+global_controls:
+  unknown_action: manual_approval_required
+  live_trading: prohibited
+  production_deployment: owner_approval_required
+  merge: owner_approval_required
+  secrets_in_agent_context: prohibited
+  evidence_required_for_pass: true
