@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from automation.agent_ledger import AgentLedger
+from Backend.application.agent_ledger import AgentLedger
 from Backend.presentation.api.roles import require_roles
 
 router = APIRouter(prefix="/api/ai-organization", tags=["AI Organization"])
