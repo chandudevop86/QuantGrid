@@ -14,21 +14,25 @@ POSTGRES_URL = os.environ.get("QUANTGRID_TEST_POSTGRES_URL")
 pytestmark = pytest.mark.skipif(not POSTGRES_URL, reason="isolated PostgreSQL URL required")
 
 
-def test_reflected_table_count_resolves_current_postgres_search_path():
+def test_reflected_table_count_is_pinned_to_public_schema_not_search_path():
     engine = create_engine(POSTGRES_URL)
     schema = "qg_identifier_" + uuid.uuid4().hex[:12]
+    table = "orders_" + uuid.uuid4().hex[:12]
     try:
         with engine.begin() as connection:
             connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+            connection.execute(text(f'CREATE TABLE public."{table}" (id BIGINT PRIMARY KEY)'))
+            connection.execute(text(
+                f'INSERT INTO public."{table}" (id) VALUES (1), (2)'
+            ))
+            connection.execute(text(f'CREATE TABLE "{schema}"."{table}" (id BIGINT PRIMARY KEY)'))
+            connection.execute(text(
+                f'INSERT INTO "{schema}"."{table}" (id) VALUES (1), (2), (3)'
+            ))
             connection.execute(text(f'SET LOCAL search_path TO "{schema}", public'))
-            connection.execute(text(
-                "CREATE TABLE orders (id BIGINT PRIMARY KEY, note TEXT NOT NULL)"
-            ))
-            connection.execute(text(
-                "INSERT INTO orders (id, note) VALUES (1, 'a'), (2, 'b'), (3, 'c')"
-            ))
             with Session(bind=connection) as db:
-                assert count_table_rows(db, "orders") == 3
+                assert count_table_rows(db, table) == 2
+            connection.execute(text(f'DROP TABLE public."{table}"'))
             connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
     finally:
         engine.dispose()
