@@ -106,7 +106,7 @@ jobs:
           QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
           QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
         run: |
-          PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs -o addopts='' --timeout=60 services/tests/test_websocket_session_deadline.py services/tests/test_auth_and_execution_access.py::test_websocket_password_reset_revalidates_during_continuous_frames services/tests/test_auth_and_execution_access.py::test_websocket_revalidates_token_after_handshake
+          PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs -o addopts='' --timeout=60 services/tests/test_auth_and_execution_access.py::test_password_reset_revokes_existing_bearer_token services/tests/test_auth_and_execution_access.py::test_websocket_revalidates_token_after_handshake
       - name: Pytest with coverage
         env:
           QUANTGRID_ENV: local
@@ -193,7 +193,7 @@ jobs:
           QUANTGRID_AUTH_SECRET: ci-secret-value-that-is-long-enough-12345
           QUANTGRID_ALLOW_DEV_SEED_USERS: "true"
         run: |
-          PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs -o addopts='' --timeout=60 services/tests/test_websocket_session_deadline.py services/tests/test_auth_and_execution_access.py::test_websocket_password_reset_revalidates_during_continuous_frames services/tests/test_auth_and_execution_access.py::test_websocket_revalidates_token_after_handshake
+          PYTHONPATH=services/trading-service:services/tests:. python -m pytest -v -rs -o addopts='' --timeout=60 services/tests/test_auth_and_execution_access.py::test_password_reset_revokes_existing_bearer_token services/tests/test_auth_and_execution_access.py::test_websocket_revalidates_token_after_handshake
       - name: Production runtime regression tests
         env:
           QUANTGRID_ENV: local
