@@ -34,6 +34,35 @@ def test_reflected_table_count_resolves_current_postgres_search_path():
         engine.dispose()
 
 
+def test_explicit_public_schema_avoids_search_path_shadowing():
+    engine = create_engine(POSTGRES_URL)
+    schema = "qg_shadow_" + uuid.uuid4().hex[:12]
+    table_name = "orders_" + uuid.uuid4().hex[:12]
+    try:
+        with engine.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+            connection.execute(text(
+                f'CREATE TABLE public."{table_name}" (id BIGINT PRIMARY KEY)'
+            ))
+            connection.execute(text(
+                f'INSERT INTO public."{table_name}" (id) VALUES (1), (2), (3)'
+            ))
+            connection.execute(text(
+                f'CREATE TABLE "{schema}"."{table_name}" (id BIGINT PRIMARY KEY)'
+            ))
+            connection.execute(text(
+                f'INSERT INTO "{schema}"."{table_name}" (id) VALUES (1)'
+            ))
+            connection.execute(text(f'SET LOCAL search_path TO "{schema}", public'))
+            with Session(bind=connection) as db:
+                assert count_table_rows(db, table_name) == 1
+                assert count_table_rows(db, table_name, schema="public") == 3
+            connection.execute(text(f'DROP TABLE public."{table_name}"'))
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.parametrize(
     "table_name",
     ["", "orders; DROP TABLE orders", 'orders" OR 1=1 --', "1orders", "orders.name"],
