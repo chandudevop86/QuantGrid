@@ -6,6 +6,7 @@ import AppLayout from "./layouts/AppLayout";
 import RestrictedRoute from "./components/RestrictedRoute";
 
 const AdminNotifications = lazy(() => import("./pages/AdminNotifications"));
+const AiOrganization = lazy(() => import("./pages/AiOrganization"));
 const AdminUsers = lazy(() => import("./pages/AdminUsers"));
 const AiScanner = lazy(() => import("./pages/AiScanner"));
 const Backtesting = lazy(() => import("./pages/Backtesting"));
@@ -65,6 +66,7 @@ export default function App() {
     <Route path="/jobs" element={protect("/jobs", <Jobs />)} />
     <Route path="/operations" element={protect("/operations", <Operations />)} />
     <Route path="/management" element={protect("/management", <ManagementHub />)} />
+    <Route path="/ai-organization" element={protect("/ai-organization", <AiOrganization />)} />
     <Route path="/signals" element={subscribe("/signals", "signals.recent_25", <ProfessionalSignals />)} />
     <Route path="/institutional" element={subscribe("/institutional", "institutional.flow", <InstitutionalDashboard />)} />
     <Route path="/investing" element={protect("/investing", <Investing />)} />
