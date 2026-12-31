@@ -49,3 +49,38 @@ jobs:
           services/tests/test_paper_trade_idempotency.py::test_real_postgres_concurrent_paper_trade_replay
           services/tests/test_database_table_identifier_postgres.py
           --strict-markers
+
+  postgres-schema-identifier-python314:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: quantgrid_test
+          POSTGRES_PASSWORD: ci-only-schema-test
+          POSTGRES_DB: quantgrid_schema_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U quantgrid_test -d quantgrid_schema_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install test dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Run PostgreSQL schema identifier regressions on Python 3.14
+        env:
+          QUANTGRID_TEST_POSTGRES_URL: postgresql+psycopg://quantgrid_test:ci-only-schema-test@localhost:5432/quantgrid_schema_test
+          PYTHONPATH: services/trading-service:.
+          QUANTGRID_ENV: local
+          QUANTGRID_AUTH_SECRET: ci-only-schema-test-secret-not-for-production
+        run: >-
+          python -m pytest -q -rs -o addopts=''
+          services/tests/test_database_table_identifier_postgres.py
+          --strict-markers
