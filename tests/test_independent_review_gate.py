@@ -1,9 +1,13 @@
+import copy
 import hashlib
 import json
 import unittest
 
 from scripts.independent_review_contract import GATES
 from scripts.independent_review_gate import REPOSITORY, REQUIRED_JOBS, WORKFLOW_PATHS, review_gate
+
+
+from scripts.release_ci_evidence import REQUIRED_STEPS
 
 
 class ReviewGateTests(unittest.TestCase):
@@ -31,7 +35,9 @@ class ReviewGateTests(unittest.TestCase):
             run["id"]: [
                 dict(id=run["id"] * 100 + i, run_id=run["id"], run_attempt=1,
                      head_sha=self.head, workflow_name=run["name"], name=name,
-                     status="completed", conclusion="success")
+                     status="completed", conclusion="success",
+                     steps=[dict(name=step, number=index, status="completed", conclusion="success")
+                            for index, step in enumerate(sorted(REQUIRED_STEPS[run["name"]][name]), 1)])
                 for i, name in enumerate(sorted(REQUIRED_JOBS[run["name"]]), 1)
             ] for run in self.runs
         }
@@ -172,4 +178,88 @@ class ReviewGateTests(unittest.TestCase):
         self.fetch_jobs = lambda run_id, attempt: {
             "total_count": len(self.jobs[run_id]) + 1, "jobs": self.jobs[run_id],
         }
+        self.assertFalse(self.check())
+
+
+    def test_green_jobs_do_not_mask_missing_or_unsuccessful_required_steps(self):
+        for run in self.runs:
+            for job in self.jobs[run["id"]]:
+                original = copy.deepcopy(job["steps"])
+                for index, step in enumerate(original):
+                    for change in ("missing", "skipped", "failure", "cancelled", "neutral",
+                                   "pending", "missing_status", "missing_conclusion", "duplicate"):
+                        with self.subTest(workflow=run["name"], job=job["name"], step=step["name"], change=change):
+                            job["steps"] = copy.deepcopy(original)
+                            if change == "missing":
+                                job["steps"].pop(index)
+                            elif change == "duplicate":
+                                job["steps"].append(dict(step, number=len(original) + 1))
+                            elif change == "pending":
+                                job["steps"][index]["status"] = "in_progress"
+                            elif change.startswith("missing_"):
+                                job["steps"][index].pop(change.removeprefix("missing_"))
+                            else:
+                                job["steps"][index]["conclusion"] = change
+                            self.assertFalse(self.check())
+                job["steps"] = original
+        self.assertTrue(self.check())
+
+    def test_missing_malformed_or_ambiguous_step_metadata_is_refused(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        original = copy.deepcopy(job["steps"])
+        for steps in (None, {}, [], [None], [dict(original[0], number=True)],
+                      [dict(original[0], number=0)],
+                      original + [dict(original[0], name="another step")]):
+            with self.subTest(steps=steps):
+                job["steps"] = steps
+                self.assertFalse(self.check())
+        del job["steps"]
+        self.assertFalse(self.check())
+        job["steps"] = original
+        self.assertTrue(self.check())
+
+    def test_new_mandatory_step_cannot_be_skipped_but_optional_step_can(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        step = dict(name="Mandatory future safety regression", number=len(job["steps"]) + 1,
+                    status="completed", conclusion="skipped")
+        job["steps"].append(step)
+        self.assertFalse(self.check())
+        step["name"] = "Optional build step"
+        self.assertTrue(self.check())
+        step["name"] = "Mandatory future safety regression"
+        step["conclusion"] = "success"
+        self.assertTrue(self.check())
+
+
+    def test_green_job_cannot_mask_unfinished_or_failed_optional_step(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        step = dict(name="Optional build step", number=len(job["steps"]) + 1,
+                    status="completed", conclusion="skipped")
+        job["steps"].append(step)
+        self.assertTrue(self.check())
+        for change in ({"conclusion": "failure"}, {"conclusion": "cancelled"},
+                       {"conclusion": "neutral"}, {"status": "in_progress"}):
+            original = dict(step)
+            step.update(change)
+            with self.subTest(change=change):
+                self.assertFalse(self.check())
+            step.clear()
+            step.update(original)
+        self.assertTrue(self.check())
+
+    def test_reordered_step_records_are_refused(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        original = copy.deepcopy(job["steps"])
+        job["steps"] = list(reversed(original))
+        self.assertFalse(self.check())
+        job["steps"] = original
+        self.assertTrue(self.check())
+
+    def test_out_of_order_optional_step_is_refused(self):
+        job = self.jobs[self.runs[0]["id"]][0]
+        original = copy.deepcopy(job["steps"])
+        job["steps"].append(dict(name="Optional build step", number=len(original) + 1,
+                                 status="completed", conclusion="skipped"))
+        self.assertTrue(self.check())
+        job["steps"][-1], job["steps"][0] = job["steps"][0], job["steps"][-1]
         self.assertFalse(self.check())

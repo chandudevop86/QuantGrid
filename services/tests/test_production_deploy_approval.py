@@ -5,6 +5,7 @@ from pathlib import Path
 import yaml
 
 from scripts import check_production_deploy_approval as gate
+from scripts.release_ci_evidence import REQUIRED_STEPS
 
 
 SHA = "a" * 40
@@ -31,14 +32,21 @@ class FakeGitHub:
         self.runs = {}
         self.jobs = {}
         for index, (workflow, names) in enumerate(gate.REQUIRED_JOBS.items(), 1):
+            workflow_name = gate.WORKFLOW_NAMES[workflow]
             self.runs[workflow] = [{
                 "id": index, "run_number": 1, "run_attempt": 1,
+                "name": workflow_name, "path": gate.WORKFLOW_PATHS[workflow_name],
+                "repository": {"full_name": gate.REPOSITORY},
                 "head_sha": SHA, "head_branch": "main", "event": "push",
                 "status": "completed", "conclusion": "success",
             }]
             self.jobs[index] = [
-                {"name": name, "status": "completed", "conclusion": "success"}
-                for name in sorted(names)
+                {"name": name, "status": "completed", "conclusion": "success",
+                 "id": index * 100 + i, "run_id": index, "run_attempt": 1,
+                 "head_sha": SHA, "workflow_name": workflow_name,
+                 "steps": [{"name": step, "number": j, "status": "completed", "conclusion": "success"}
+                           for j, step in enumerate(sorted(REQUIRED_STEPS[workflow_name][name]), 1)]}
+                for i, name in enumerate(sorted(names), 1)
             ]
 
     def __call__(self, endpoint):
@@ -127,6 +135,31 @@ class TestProductionDeployApproval(unittest.TestCase):
         with self.assertRaises(gate.DeploymentRefused):
             gate.preflight(ENV, api, lambda: HEALTH)
 
+    def test_ambiguous_workflow_run_ordering_is_refused(self):
+        # A successful result first in the API list must not hide an equally
+        # ranked failed record. A run_number must identify one workflow run.
+        for attempt in (1, 2):
+            for conclusion in ("failure", "success"):
+                for reverse in (False, True):
+                    with self.subTest(attempt=attempt, conclusion=conclusion, reverse=reverse):
+                        api = FakeGitHub()
+                        old = api.runs["ci.yml"][0]
+                        duplicate = dict(old, id=999, run_attempt=attempt, conclusion=conclusion)
+                        api.runs["ci.yml"].append(duplicate)
+                        if reverse:
+                            api.runs["ci.yml"].reverse()
+                        with self.assertRaises(gate.DeploymentRefused):
+                            gate.preflight(ENV, api, lambda: HEALTH)
+
+    def test_run_id_reused_in_nonselected_workflow_record_is_refused(self):
+        api = FakeGitHub()
+        first = api.runs["ci.yml"][0]
+        second = api.runs["security.yml"][0]
+        second["run_number"] = 2
+        api.runs["security.yml"].insert(0, dict(second, id=first["id"], run_number=1))
+        with self.assertRaises(gate.DeploymentRefused):
+            gate.preflight(ENV, api, lambda: HEALTH)
+
     def test_missing_or_skipped_required_job_refused(self):
         for change in ("missing", "skipped", "duplicate"):
             with self.subTest(change=change):
@@ -168,10 +201,11 @@ class TestProductionDeployApproval(unittest.TestCase):
                 with self.assertRaises(gate.DeploymentRefused):
                     gate.preflight(ENV, FakeGitHub(), lambda: health)
 
-    def test_all_six_required_workflows_run_on_every_main_push(self):
+    def test_all_seven_required_workflows_run_on_every_main_push(self):
         expected = {
             "ci.yml", "security.yml", "codeql.yml", "ethical-hacker-agent.yml",
             "ai-readiness.yml", "postgres-reservations.yml",
+            "independent-review-contract.yml",
         }
         self.assertEqual(set(gate.REQUIRED_JOBS), expected)
         for filename in expected:
@@ -202,6 +236,60 @@ class TestProductionDeployApproval(unittest.TestCase):
                         api.jobs[run_id][0]["conclusion"] = conclusion
                     with self.assertRaises(gate.DeploymentRefused):
                         gate.preflight(ENV, api, lambda: HEALTH)
+
+    def test_missing_or_skipped_step_refused_even_if_job_and_run_are_green(self):
+        for workflow in gate.REQUIRED_JOBS:
+            api = FakeGitHub()
+            run_id = api.runs[workflow][0]["id"]
+            for index, job in enumerate(api.jobs[run_id]):
+                for step_index, step in enumerate(job["steps"]):
+                    for change in ("missing", "skipped", "failure", "pending", "duplicate", "missing_metadata"):
+                        with self.subTest(workflow=workflow, job=job["name"], step=step["name"], change=change):
+                            fresh = FakeGitHub()
+                            steps = fresh.jobs[run_id][index]["steps"]
+                            if change == "missing":
+                                steps.pop(step_index)
+                            elif change == "pending":
+                                steps[step_index]["status"] = "in_progress"
+                            elif change == "duplicate":
+                                steps.append(dict(step, number=len(steps) + 1))
+                            elif change == "missing_metadata":
+                                del fresh.jobs[run_id][index]["steps"]
+                            else:
+                                steps[step_index]["conclusion"] = change
+                            with self.assertRaises(gate.DeploymentRefused):
+                                gate.preflight(ENV, fresh, lambda: HEALTH)
+
+    def test_wrong_run_and_job_provenance_refused(self):
+        for field, value in (("name", "other"), ("path", ".github/workflows/other.yml"),
+                             ("repository", {"full_name": "another/repo"})):
+            api = FakeGitHub()
+            api.runs["ci.yml"][0][field] = value
+            with self.subTest(field=field), self.assertRaises(gate.DeploymentRefused):
+                gate.preflight(ENV, api, lambda: HEALTH)
+        for field, value in (("head_sha", "b" * 40), ("run_id", 99), ("run_attempt", 2),
+                             ("workflow_name", "other"), ("id", False)):
+            api = FakeGitHub()
+            api.jobs[1][0][field] = value
+            with self.subTest(field=field), self.assertRaises(gate.DeploymentRefused):
+                gate.preflight(ENV, api, lambda: HEALTH)
+
+    def test_every_named_mandatory_ci_step_is_pinned_to_its_job(self):
+        workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        actual = {}
+        for job_id, job in workflow["jobs"].items():
+            name = job.get("name", job_id)
+            actual[name] = {step["name"] for step in job["steps"]
+                            if step.get("name", "").startswith("Mandatory ")}
+        expected = {name: {step for step in steps if step.startswith("Mandatory ")}
+                    for name, steps in REQUIRED_STEPS["CI"].items()}
+        self.assertEqual(actual, expected, "New/removed mandatory checks require a reviewed policy update")
+
+    def test_contract_workflow_is_required(self):
+        api = FakeGitHub()
+        api.runs["independent-review-contract.yml"].clear()
+        with self.assertRaises(gate.DeploymentRefused):
+            gate.preflight(ENV, api, lambda: HEALTH)
 
     def test_workflow_only_manual_and_aws_requires_preflight(self):
         workflow = yaml.load(
