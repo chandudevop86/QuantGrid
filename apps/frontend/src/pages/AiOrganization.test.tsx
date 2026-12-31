@@ -18,7 +18,7 @@ describe("AI Organization command centre", () => {
 
   it("does not present the disconnected ledger as live data", () => {
     render(<MemoryRouter><AiOrganization /></MemoryRouter>);
-    const ledger = screen.getByRole("heading", { name: "Task ledger integration" }).parentElement?.parentElement;
+    const ledger = screen.getByRole("heading", { name: "Task ledger integration" }).closest(".qg-org-ledger");
     expect(ledger).toBeTruthy();
     expect(within(ledger as HTMLElement).getByText(/not yet connected to an authenticated backend API/i)).toBeInTheDocument();
     expect(within(ledger as HTMLElement).getAllByText("Not connected").length).toBeGreaterThan(0);
