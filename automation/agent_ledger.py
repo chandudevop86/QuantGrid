@@ -21,7 +21,7 @@ TRANSITIONS = {
     "planned": frozenset({"running", "blocked", "needs_owner_approval"}),
     "running": frozenset({"blocked", "passed", "failed", "needs_owner_approval"}),
     "blocked": frozenset({"running", "needs_owner_approval", "failed"}),
-    "needs_owner_approval": frozenset({"blocked", "running"}),
+    "needs_owner_approval": frozenset(),
     "passed": frozenset(),
     "failed": frozenset({"planned"}),
 }
