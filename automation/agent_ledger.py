@@ -213,6 +213,18 @@ class AgentLedger:
                 "created_at": now,
             }
 
+    def list_tasks(self, *, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM agent_tasks ORDER BY updated_at DESC, task_id LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+            return [self._task(row) for row in rows]
+
     def get_task(self, task_id: str) -> dict[str, Any] | None:
         task_id = _identifier(task_id, "task_id")
         with self._connect() as conn:
