@@ -1,4 +1,4 @@
-import { render, screen, within, waitFor } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AiOrganization from "./AiOrganization";
@@ -48,7 +48,8 @@ describe("AI Organization command centre", () => {
     await screen.findByText("API integration");
     const ledger = screen.getByRole("heading", { name: "Task ledger" }).closest(".qg-org-ledger");
     expect(ledger).toBeTruthy();
-    expect(within(ledger as HTMLElement).getByText("planned")).toBeInTheDocument();
+    // "planned" appears once in the count summary and once in the task row.
+    expect(within(ledger as HTMLElement).getAllByText("planned")).toHaveLength(2);
     expect(within(ledger as HTMLElement).getByText("2")).toBeInTheDocument();
     expect(mockedApi.aiOrganizationStatus).toHaveBeenCalledOnce();
     expect(mockedApi.aiOrganizationTasks).toHaveBeenCalledWith(50, 0);
