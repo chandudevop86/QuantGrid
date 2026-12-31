@@ -1,10 +1,36 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import AiOrganization from "./AiOrganization";
+import { api } from "../api";
+
+vi.mock("../api", () => ({
+  api: {
+    aiOrganizationStatus: vi.fn(),
+    aiOrganizationTasks: vi.fn(),
+  },
+}));
+
+const mockedApi = vi.mocked(api);
 
 describe("AI Organization command centre", () => {
-  it("shows ten roles with accurate implementation states", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedApi.aiOrganizationStatus.mockResolvedValue({
+      status: "available",
+      source: "local_sqlite_agent_ledger",
+      task_counts: { planned: 1, running: 0, blocked: 0, passed: 2, failed: 0, needs_owner_approval: 1 },
+      returned_tasks: 4,
+      note: "Agent execution health is not inferred from task records.",
+    });
+    mockedApi.aiOrganizationTasks.mockResolvedValue({
+      items: [{ task_id: "TASK-1", title: "API integration", owner: "developer", status: "planned", updated_at: "2026-12-31T10:00:00Z" }],
+      limit: 50,
+      offset: 0,
+    });
+  });
+
+  it("shows ten roles with accurate implementation states", async () => {
     render(<MemoryRouter><AiOrganization /></MemoryRouter>);
     expect(screen.getByRole("heading", { name: "AI Organization Command Centre" })).toBeInTheDocument();
     expect(screen.getByText("Departments").parentElement).toHaveTextContent("10");
@@ -12,16 +38,27 @@ describe("AI Organization command centre", () => {
     expect(screen.getByText("Partial coverage").parentElement).toHaveTextContent("1");
     expect(screen.getByText("Proposed roles").parentElement).toHaveTextContent("4");
     expect(screen.getAllByText("Existing")).toHaveLength(5);
-    expect(screen.getAllByText("Partial")).toHaveLength(2);
+    expect(screen.getAllByText("Partial")).toHaveLength(1);
     expect(screen.getAllByText("Proposed")).toHaveLength(4);
+    await screen.findByText("API integration");
   });
 
-  it("does not present the disconnected ledger as live data", () => {
+  it("renders real ledger counts and task rows from the API", async () => {
     render(<MemoryRouter><AiOrganization /></MemoryRouter>);
-    const ledger = screen.getByRole("heading", { name: "Task ledger integration" }).closest(".qg-org-ledger");
+    await screen.findByText("API integration");
+    const ledger = screen.getByRole("heading", { name: "Task ledger" }).closest(".qg-org-ledger");
     expect(ledger).toBeTruthy();
-    expect(within(ledger as HTMLElement).getByText(/not yet connected to an authenticated backend API/i)).toBeInTheDocument();
-    expect(within(ledger as HTMLElement).getAllByText("Not connected").length).toBeGreaterThan(0);
+    expect(within(ledger as HTMLElement).getByText("planned")).toBeInTheDocument();
+    expect(within(ledger as HTMLElement).getByText("2")).toBeInTheDocument();
+    expect(mockedApi.aiOrganizationStatus).toHaveBeenCalledOnce();
+    expect(mockedApi.aiOrganizationTasks).toHaveBeenCalledWith(50, 0);
+  });
+
+  it("shows an authorization error rather than fabricated ledger data", async () => {
+    mockedApi.aiOrganizationStatus.mockRejectedValue({ response: { status: 403 } });
+    render(<MemoryRouter><AiOrganization /></MemoryRouter>);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/does not have permission/i);
+    expect(screen.queryByText("API integration")).not.toBeInTheDocument();
   });
 
   it("links to the implementation PR and management hub", () => {
