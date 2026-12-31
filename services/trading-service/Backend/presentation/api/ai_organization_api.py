@@ -16,7 +16,7 @@ _ALLOWED_ROLES = ("admin", "developer", "ops")
 def _ledger() -> AgentLedger:
     configured = os.getenv("QUANTGRID_AGENT_LEDGER_PATH", "").strip()
     path = Path(configured) if configured else (
-        Path(__file__).resolve().parents[3] / "data" / "agent_ledger.sqlite3"
+        Path(__file__).resolve().parents[2] / "data" / "agent_ledger.sqlite3"
     )
     return AgentLedger(path)
 
