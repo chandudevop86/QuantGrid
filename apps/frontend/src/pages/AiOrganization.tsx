@@ -35,7 +35,7 @@ const agents: Agent[] = [
 
 function Status({ status }: { status: string }) {
   const safeStatus = status.toLowerCase().replace(/[^a-z_]/g, "");
-  return <span className={`qg-org-status qg-org-status-${safeStatus}`}>{status.replaceAll("_", " ")}</span>;
+  return <span className={`qg-org-status qg-org-status-${safeStatus}`}>{status.replace(/_/g, " ")}</span>;
 }
 
 function formatDate(value?: string) {
@@ -134,7 +134,7 @@ export default function AiOrganization() {
           <>
             <div className="qg-org-ledger-grid">
               {Object.entries(summary.task_counts ?? {}).map(([name, count]) => (
-                <div key={name}><span>{name.replaceAll("_", " ")}</span><strong>{String(count)}</strong></div>
+                <div key={name}><span>{name.replace(/_/g, " ")}</span><strong>{String(count)}</strong></div>
               ))}
               <div><span>Tasks returned</span><strong>{summary.returned_tasks ?? tasks.length}</strong></div>
             </div>
