@@ -215,3 +215,47 @@ def test_websocket_revalidates_token_after_handshake(app_client, monkeypatch):
             websocket.receive_json()
     assert exc.value.code == 4401
     assert len(calls) > 1
+
+
+def test_websocket_password_reset_revalidates_during_continuous_frames(app_client, monkeypatch):
+    from Backend.presentation.api import main
+
+    admin = make_admin_headers(app_client)
+    created = app_client.post('/admin/users/create', headers=admin, json={
+        'username': 'ws-revocation-viewer', 'password': 'OldViewerPass1!', 'role': 'viewer',
+    })
+    assert created.status_code == 200, created.text
+    user_id = created.json()['id']
+    login = app_client.post('/auth/login', json={
+        'username': 'ws-revocation-viewer', 'password': 'OldViewerPass1!',
+    })
+    assert login.status_code == 200, login.text
+    token = login.json()['access_token']
+    original_loop = main.run_authenticated_websocket_loop
+
+    async def deterministic_loop(**kwargs):
+        # Advance only on real inbound frames, without sleeping or changing
+        # the event loop's own clock. The production loop remains under test.
+        now = 0.0
+        original_receive = kwargs['receive']
+
+        async def receive():
+            nonlocal now
+            value = await original_receive()
+            now += 1.0
+            return value
+
+        kwargs['receive'] = receive
+        kwargs['clock'] = lambda: now
+        await original_loop(**kwargs)
+
+    monkeypatch.setattr(main, 'run_authenticated_websocket_loop', deterministic_loop)
+    with app_client.websocket_connect('/ws', subprotocols=['quantgrid', token]) as websocket:
+        reset = app_client.post(f'/admin/users/{user_id}/reset-password', headers=admin,
+                                json={'password': 'NewViewerPass1!'})
+        assert reset.status_code == 200, reset.text
+        for _ in range(5):
+            websocket.send_text('status')
+        with pytest.raises(WebSocketDisconnect) as exc:
+            websocket.receive_json()
+        assert exc.value.code == 4401
