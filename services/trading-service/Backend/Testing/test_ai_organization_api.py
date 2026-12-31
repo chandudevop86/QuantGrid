@@ -6,11 +6,11 @@ from Backend.presentation.api import ai_organization_api as api
 
 def _client(monkeypatch, tmp_path, role="admin"):
     from Backend.presentation.api.auth import current_user
-    from Backend.domain.security.models import User
+    from types import SimpleNamespace
 
     app = FastAPI()
     app.include_router(api.router)
-    app.dependency_overrides[api.require_roles(*api._ALLOWED_ROLES)] = lambda: role
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(role=role)
     monkeypatch.setenv("QUANTGRID_AGENT_LEDGER_PATH", str(tmp_path / "ledger.sqlite3"))
     return TestClient(app)
 
