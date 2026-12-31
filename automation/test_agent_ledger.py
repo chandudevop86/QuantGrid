@@ -118,13 +118,20 @@ class AgentLedgerTests(unittest.TestCase):
         reopened = AgentLedger(Path(self.temp_dir.name) / "ledger.sqlite3")
         self.assertEqual(reopened.get_task("QG-101")["status"], "planned")
 
-    def test_owner_approval_is_only_a_pending_state(self):
+    def test_owner_approval_state_cannot_be_self_cleared(self):
         self.create()
         task = self.ledger.transition(
             task_id="QG-101", to_status="needs_owner_approval",
             actor="executive", summary="Deployment approval requested",
         )
         self.assertEqual(task["status"], "needs_owner_approval")
+        with self.assertRaises(ValueError):
+            self.ledger.transition(
+                task_id="QG-101", to_status="running",
+                actor="executive", summary="Attempt to self-clear approval",
+            )
+        self.assertEqual(self.ledger.get_task("QG-101")["status"],
+                         "needs_owner_approval")
         self.assertEqual(len(self.ledger.list_events("QG-101")), 2)
 
 
