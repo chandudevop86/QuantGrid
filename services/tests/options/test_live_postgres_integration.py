@@ -276,7 +276,8 @@ def test_concurrent_same_key_reserves_once(pg):
     assert sum(not result["replayed"] for result in results) == 1
 
 
-def test_reconciliation_outage_retains_exposure_across_restart(pg, monkeypatch):
+@pytest.mark.parametrize("outage", ["timeout", "failure_response"])
+def test_reconciliation_outage_retains_exposure_across_restart(pg, monkeypatch, outage):
     """Simulated read-only broker outage must never free reserved exposure."""
     engine, account = pg
     args = dict(broker_account_id=account, actor_id="trader",
@@ -286,7 +287,12 @@ def test_reconciliation_outage_retains_exposure_across_restart(pg, monkeypatch):
 
     class OfflineBroker:
         def get_fund_limits(self):
+            if outage == "failure_response":
+                return {"status": "failure", "data": {}}
             raise TimeoutError("simulated offline broker")
+
+        def get_order_list(self):
+            pytest.fail("Must not reconcile without authenticated identity")
 
     from Backend.application.options.dhan_account_identity import DhanIdentityUnavailable
     with pytest.raises(DhanIdentityUnavailable):
