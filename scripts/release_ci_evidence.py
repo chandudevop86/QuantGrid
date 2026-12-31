@@ -59,9 +59,14 @@ REQUIRED_STEPS = {
         "Run python -m unittest discover -s tests -p test_postgres_readiness_integration.py",
         "Run python -c 'from readiness_cli import redis_ready; assert redis_ready()'",
     }},
-    "Isolated PostgreSQL Reservation Tests": {"postgres-reservations": {
-        "Run real PostgreSQL concurrency and idempotency tests (no skips)",
-    }},
+    "Isolated PostgreSQL Reservation Tests": {
+        "PostgreSQL regressions (Python 3.12)": {
+            "Run real PostgreSQL concurrency and idempotency tests (no skips)",
+        },
+        "PostgreSQL regressions (Python 3.14)": {
+            "Run real PostgreSQL concurrency and idempotency tests (no skips)",
+        },
+    },
     "Independent review contract tests": {"contract": {
         "Run python -m unittest discover -s tests -p 'test_independent_review_*.py'",
     }},
