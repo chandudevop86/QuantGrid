@@ -110,4 +110,4 @@ All unknown actions fail closed to owner review. Paper mode remains the only per
 
 ## Current implementation note
 
-This branch establishes the organization contract and registry only. It is not a completed autonomous multi-agent runtime. The next engineering increment should connect the existing coordinator and specialist primitives behind a typed, read-only task ledger, then test that boundary before adding dashboard controls.
+This branch now includes the organization contract, role registry, and a local SQLite task-ledger primitive with append-only application events. The ledger is not yet connected to the API or dashboard and does not authenticate actors or grant approvals. The pending owner-approval state cannot be cleared through the ledger; a future authenticated approval service must be designed and reviewed separately. Exact-head automated tests and independent review remain required.
