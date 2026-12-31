@@ -45,10 +45,11 @@ to `services/trading-service/.env` and set real values there. The backend loads
 that file automatically, and OS environment variables still take precedence.
 This prevents accidental restarts with a temporary auth secret.
 
-Live analysis jobs are stored in SQLite, queued by the REST API, executed by a
-worker, and published to Redis channel `updates`. The API starts a background
-task after creating a job, and you can also run the durable worker loop as a
-separate process:
+Live analysis jobs are stored durably in the configured job store (SQLite for
+local development, PostgreSQL when `DATABASE_URL` selects the production store).
+The API persists a queued job and returns immediately; the separate worker claims
+and executes it. Job state and results are published to Redis channel `updates`
+for authenticated WebSocket clients. Run the worker in a second terminal:
 
 ```bash
 cd services/trading-service

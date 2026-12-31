@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 from Backend.application.candle_validation import validate_live_candle
 from Backend.application.decision_pipeline import DecisionPipelineService
 from Backend.application.job_queue import enqueue_job
-from Backend.application.worker import process_job
 from Backend.application.job_store import count_jobs, list_jobs, utc_now
 from Backend.application.live_analysis_worker import LiveAnalysisPayload
 from Backend.application.market_data_store import latest_candles, market_data_summary
@@ -524,8 +523,10 @@ def create_live_analysis_job(
         metadata={"symbol": metadata["symbol"], "strategy": metadata["strategy"], "status": "queued"},
     )
     alert_job_created(created)
-    processed = process_job(created["job_id"])
-    return processed if processed and processed.get("job_id") == created["job_id"] else created
+    # Return immediately. The durable worker claims and executes queued jobs.
+    # Keeping analysis off the request path prevents slow market-data providers
+    # from holding open an HTTP request and makes the queued state observable.
+    return created
 
 
 @router.get("/live-analysis/jobs")
