@@ -1,4 +1,6 @@
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { api } from "../api";
 
 type AgentStatus = "Existing" | "Partial" | "Proposed";
 type Agent = {
@@ -8,6 +10,14 @@ type Agent = {
   status: AgentStatus;
   responsibility: string;
   boundary: string;
+};
+type Task = {
+  task_id: string;
+  title: string;
+  status: string;
+  owner?: string;
+  agent_id?: string | null;
+  updated_at?: string;
 };
 
 const agents: Agent[] = [
@@ -23,14 +33,51 @@ const agents: Agent[] = [
   { id: "procurement", title: "AI Procurement", department: "Suppliers", status: "Proposed", responsibility: "Supplier comparison research and sourcing options.", boundary: "No purchase orders, payments or binding commitments." },
 ];
 
-function Status({ status }: { status: AgentStatus }) {
-  return <span className={`qg-org-status qg-org-status-${status.toLowerCase()}`}>{status}</span>;
+function Status({ status }: { status: string }) {
+  const safeStatus = status.toLowerCase().replace(/[^a-z_]/g, "");
+  return <span className={`qg-org-status qg-org-status-${safeStatus}`}>{status.replaceAll("_", " ")}</span>;
+}
+
+function formatDate(value?: string) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
 export default function AiOrganization() {
   const established = agents.filter((agent) => agent.status === "Existing").length;
   const partial = agents.filter((agent) => agent.status === "Partial").length;
   const proposed = agents.filter((agent) => agent.status === "Proposed").length;
+  const [summary, setSummary] = useState<any>(null);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadLedger = useCallback(async (quiet = false) => {
+    if (quiet) setRefreshing(true);
+    else setLoading(true);
+    try {
+      const [statusData, taskData] = await Promise.all([
+        api.aiOrganizationStatus(),
+        api.aiOrganizationTasks(50, 0),
+      ]);
+      setSummary(statusData);
+      setTasks(Array.isArray(taskData?.items) ? taskData.items : []);
+      setError(null);
+    } catch (err: any) {
+      const code = err?.response?.status;
+      setError(code === 401 ? "Session expired. Sign in again."
+        : code === 403 ? "Your account does not have permission to view the AI Organization ledger."
+        : code === 503 ? "The AI Organization ledger is temporarily unavailable."
+        : "Could not load the AI Organization ledger. Check the API connection and try again.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => { void loadLedger(); }, [loadLedger]);
 
   return (
     <section className="dashboard-page qg-org-page">
@@ -65,8 +112,7 @@ export default function AiOrganization() {
           {agents.map((agent) => (
             <article className="qg-org-card" key={agent.id} data-agent-id={agent.id}>
               <div className="qg-org-card-top"><span className="qg-org-department">{agent.department}</span><Status status={agent.status} /></div>
-              <h3>{agent.title}</h3>
-              <p>{agent.responsibility}</p>
+              <h3>{agent.title}</h3><p>{agent.responsibility}</p>
               <div className="qg-org-boundary"><strong>Authority boundary</strong><span>{agent.boundary}</span></div>
             </article>
           ))}
@@ -74,20 +120,46 @@ export default function AiOrganization() {
       </section>
 
       <section className="qg-org-section qg-org-ledger">
-        <div className="qg-org-section-heading"><div><span className="page-eyebrow">Delivery control</span><h2>Task ledger integration</h2></div><Status status="Partial" /></div>
-        <p>The local SQLite ledger primitive is present on the feature branch. It is not yet connected to an authenticated backend API or this dashboard, so task counts, agent activity, PR checks and approval requests are intentionally shown as unavailable rather than simulated.</p>
-        <div className="qg-org-ledger-grid">
-          <div><span>Live task counts</span><strong>Not connected</strong></div>
-          <div><span>Agent run history</span><strong>Not connected</strong></div>
-          <div><span>CI / review evidence</span><strong>Check GitHub PR</strong></div>
-          <div><span>Owner approval queue</span><strong>Not connected</strong></div>
+        <div className="qg-org-section-heading">
+          <div><span className="page-eyebrow">Delivery control</span><h2>Task ledger</h2></div>
+          <Status status={summary?.status === "available" ? "Connected" : loading ? "Loading" : "Unavailable"} />
         </div>
+        <div className="qg-org-actions">
+          <p>Read-only data from the authenticated local SQLite ledger. This reports recorded tasks, not whether agents are currently running.</p>
+          <button type="button" className="qg-org-pr-link" onClick={() => void loadLedger(true)} disabled={loading || refreshing}>{refreshing ? "Refreshing…" : "Refresh data"}</button>
+        </div>
+        {loading && <p role="status">Loading task ledger…</p>}
+        {error && <p className="error-text" role="alert">{error}</p>}
+        {!loading && !error && summary && (
+          <>
+            <div className="qg-org-ledger-grid">
+              {Object.entries(summary.task_counts ?? {}).map(([name, count]) => (
+                <div key={name}><span>{name.replaceAll("_", " ")}</span><strong>{String(count)}</strong></div>
+              ))}
+              <div><span>Tasks returned</span><strong>{summary.returned_tasks ?? tasks.length}</strong></div>
+            </div>
+            <p>{summary.note ?? "Task records do not establish agent execution health."}</p>
+            <div className="table-wrap">
+              <table className="table">
+                <thead><tr><th>Task</th><th>Status</th><th>Owner</th><th>Updated</th></tr></thead>
+                <tbody>
+                  {tasks.map((task) => <tr key={task.task_id}>
+                    <td>{task.title || task.task_id}</td><td><Status status={task.status} /></td>
+                    <td>{task.owner || task.agent_id || "—"}</td><td>{formatDate(task.updated_at)}</td>
+                  </tr>)}
+                  {tasks.length === 0 && <tr><td colSpan={4}>No tasks recorded in the ledger yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+        {!loading && !error && !summary && <p>Ledger status has not been returned.</p>}
         <Link to="/management">Open Management Hub ↗</Link>
       </section>
 
       <footer className="qg-org-footer">
         <strong>Governance note</strong>
-        <span>This page is an implementation inventory, not proof that all agents are running. It does not trigger tasks, trades, credential changes, external messages, merges or deployments.</span>
+        <span>This page is an implementation inventory and read-only task view. It does not trigger tasks, trades, credential changes, external messages, merges or deployments.</span>
       </footer>
     </section>
   );
