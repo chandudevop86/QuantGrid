@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AiOrganization from "./AiOrganization";
@@ -8,6 +8,7 @@ vi.mock("../api", () => ({
   api: {
     aiOrganizationStatus: vi.fn(),
     aiOrganizationTasks: vi.fn(),
+    aiOrganizationTaskEvents: vi.fn(),
   },
 }));
 
@@ -27,6 +28,14 @@ describe("AI Organization command centre", () => {
       items: [{ task_id: "TASK-1", title: "API integration", owner: "developer", status: "planned", updated_at: "2026-12-31T10:00:00Z" }],
       limit: 50,
       offset: 0,
+    });
+    mockedApi.aiOrganizationTaskEvents.mockResolvedValue({
+      task_id: "TASK-1",
+      events: [{
+        event_id: 1, actor: "developer", event_type: "task_created",
+        from_status: null, to_status: "planned", summary: "Task created",
+        evidence: ["PR #310"], created_at: "2026-12-31T10:00:00Z",
+      }],
     });
   });
 
@@ -53,6 +62,18 @@ describe("AI Organization command centre", () => {
     expect(within(ledger as HTMLElement).getByText("2")).toBeInTheDocument();
     expect(mockedApi.aiOrganizationStatus).toHaveBeenCalledOnce();
     expect(mockedApi.aiOrganizationTasks).toHaveBeenCalledWith(50, 0);
+  });
+
+  it("loads read-only event history for a selected task", async () => {
+    render(<MemoryRouter><AiOrganization /></MemoryRouter>);
+    await screen.findByText("API integration");
+    fireEvent.click(screen.getByRole("button", { name: "View history" }));
+    expect(await screen.findByText("Task history · TASK-1")).toBeInTheDocument();
+    expect(await screen.findByText("Task created")).toBeInTheDocument();
+    expect(screen.getByText("PR #310")).toBeInTheDocument();
+    expect(mockedApi.aiOrganizationTaskEvents).toHaveBeenCalledWith("TASK-1");
+    fireEvent.click(screen.getByRole("button", { name: "Hide history" }));
+    expect(screen.queryByText("Task history · TASK-1")).not.toBeInTheDocument();
   });
 
   it("shows an authorization error rather than fabricated ledger data", async () => {
