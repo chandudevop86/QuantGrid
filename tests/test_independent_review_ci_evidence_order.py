@@ -36,10 +36,6 @@ class VerifiedStepOrderingTests(unittest.TestCase):
                 ))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class MandatoryCiEvidenceTests(unittest.TestCase):
     def test_backend_requires_p0_and_websocket_steps(self):
         from scripts.release_ci_evidence import REQUIRED_STEPS
@@ -73,3 +69,7 @@ class MandatoryCiEvidenceTests(unittest.TestCase):
             with self.subTest(missing=missing):
                 remaining = [step for step in steps if step["name"] != missing]
                 self.assertFalse(_verified_steps({"steps": remaining}, required))
+
+
+if __name__ == "__main__":
+    unittest.main()
