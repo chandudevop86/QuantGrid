@@ -38,3 +38,38 @@ class VerifiedStepOrderingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MandatoryCiEvidenceTests(unittest.TestCase):
+    def test_backend_requires_p0_and_websocket_steps(self):
+        from scripts.release_ci_evidence import REQUIRED_STEPS
+
+        required = REQUIRED_STEPS["CI"]["Backend quality gates"]
+        self.assertIn("Mandatory P0 node-level regression evidence", required)
+        self.assertIn("Mandatory WebSocket session revocation regression", required)
+
+    def test_python314_requires_p0_and_websocket_steps(self):
+        from scripts.release_ci_evidence import REQUIRED_STEPS
+
+        required = REQUIRED_STEPS["CI"]["Production Python 3.14 compatibility"]
+        self.assertIn("Mandatory P0 node-level regression evidence", required)
+        self.assertIn("Mandatory WebSocket session revocation regression", required)
+
+    def test_missing_required_step_is_rejected(self):
+        from scripts.release_ci_evidence import REQUIRED_STEPS
+
+        required = REQUIRED_STEPS["CI"]["Backend quality gates"]
+        steps = [
+            {
+                "name": name,
+                "number": number,
+                "status": "completed",
+                "conclusion": "success",
+            }
+            for number, name in enumerate(sorted(required), start=1)
+        ]
+
+        for missing in required:
+            with self.subTest(missing=missing):
+                remaining = [step for step in steps if step["name"] != missing]
+                self.assertFalse(_verified_steps({"steps": remaining}, required))
